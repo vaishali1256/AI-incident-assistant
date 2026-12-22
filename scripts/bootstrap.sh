@@ -93,6 +93,39 @@ for role in "Contributor" "Storage Blob Data Contributor"; do
   done
 done
 
+# Terraform must give the cluster its own roles, such as pulling images. This
+# lets the identity hand out only the roles listed here, and only to other
+# service identities. It cannot make itself or a person an administrator.
+role_ids=""
+for role in "AcrPull" "Managed Identity Operator" "Network Contributor" "Key Vault Secrets User" \
+  "Azure Service Bus Data Sender" "Azure Service Bus Data Receiver" \
+  "Search Index Data Contributor" "Search Index Data Reader" \
+  "Cognitive Services OpenAI User" "Log Analytics Reader" "Storage Blob Data Contributor"; do
+  id=$(az role definition list --name "$role" --query "[0].name" --output tsv)
+  [[ -n "$id" ]] || fail "Azure has no role called $role."
+  role_ids+="${role_ids:+, }$id"
+done
+limit() {
+  echo "((!(ActionMatches{'Microsoft.Authorization/roleAssignments/$1'})) OR (@$2[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {$role_ids} AND @$2[Microsoft.Authorization/roleAssignments:PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {'ServicePrincipal'}))"
+}
+condition="$(limit write Request) AND $(limit delete Resource)"
+current=$(az role assignment list --scope "/subscriptions/$subscription" --role "$GRANT_ROLE" \
+  --query "[?principalId=='$principal'].condition | [0]" --output tsv)
+if [[ "$current" != "$condition" ]]; then
+  if [[ -n "$current" ]]; then
+    az role assignment delete --assignee "$principal" --role "$GRANT_ROLE" --scope "/subscriptions/$subscription"
+  fi
+  az role assignment create --assignee-object-id "$principal" --assignee-principal-type ServicePrincipal \
+    --role "$GRANT_ROLE" --scope "/subscriptions/$subscription" \
+    --condition "$condition" --condition-version "2.0" --output none
+fi
+
+# Owning the subscription does not include access inside a cluster, so give
+# the person running this script that role.
+me=$(az ad signed-in-user show --query id --output tsv)
+az role assignment create --assignee-object-id "$me" --assignee-principal-type User \
+  --role "$CLUSTER_ROLE" --scope "/subscriptions/$subscription" --output none
+
 echo "4/5 Setting the budget alert at \$$budget a month"
 budget_url="https://management.azure.com/subscriptions/$subscription/providers/Microsoft.Consumption/budgets/$PROJECT?api-version=2023-11-01"
 budget_body=$(jq -n --argjson amount "$budget" --arg email "$email" --arg start "$(date -u +%Y-%m-01T00:00:00Z)" '{

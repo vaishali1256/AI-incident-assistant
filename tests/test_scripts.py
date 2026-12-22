@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Runs the real scripts against a fake Azure. Needs no Azure account."""
+import json, os, pathlib, shutil, subprocess, sys, tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+SCRIPTS = HERE.parent / "scripts"
+TMP = pathlib.Path(tempfile.mkdtemp())
+BIN = TMP / "bin"
+BIN.mkdir()
+for tool in ("az", "terraform"):
+    shutil.copy(HERE / f"fake-{tool}", BIN / tool)
+    (BIN / tool).chmod(0o755)
+
+STATE = "rg-aia-state"
+OURS = {"project": "incident-assistant"}
+FAMILY = "standardDSv5Family"
+failures = 0
+
+
+def usage(cores, family):
+    return [
+        {"name": {"value": "cores"}, "limit": str(cores), "currentValue": 0},
+        {"name": {"value": FAMILY}, "limit": str(family), "currentValue": 0},
+    ]
+
+
+def sku(*restrictions):
+    return [{"name": "Standard_D2s_v5", "family": FAMILY, "restrictions": list(restrictions),
+             "capabilities": [{"name": "vCPUs", "value": "2"}]}]
+
+
+def session(**tags):
+    return {**OURS, "size": "practice", "expires-at": "2099-01-01T00:00:00Z", **tags}
+
+
+def world(**changes):
+    d = {"groups": {}, "acct": "", "cfail": 0, "lease": "available", "vaults": [], "granted": 1,
+         "skus": sku(), "usage": usage(10, 10), "states": ["Compliant"]}
+    d.update(changes)
+    path = pathlib.Path(tempfile.mkstemp(dir=TMP, suffix=".json")[1])
+    path.write_text(json.dumps(d))
+    return path
+
+
+def run(path, script, *args, **env):
+    full = {**os.environ, "FAKE": str(path), "RETRY_SECONDS": "0", "PATH": f"{BIN}:{os.environ['PATH']}", **env}
+    r = subprocess.run([str(SCRIPTS / script), *args], env=full, capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr, json.loads(path.read_text())
+
+
+def check(name, ok, out=""):
+    global failures
+    failures += not ok
+    print("PASS" if ok else "FAIL", name, "" if ok else "\n" + out)
+
+
+w = world(cfail=2)
+rc, o, d = run(w, "check-expiry.sh"); check("no session is not expired", rc == 0 and "expired=false" in o, o)
+rc, o, d = run(w, "state-up.sh", "practice", "4"); check("up retries storage", rc == 0 and STATE in d["groups"] and d["acct"], o)
+rc, o, d = run(w, "check-expiry.sh"); check("new session is not expired", "expired=false" in o, o)
+rc, o, d = run(w, "state-up.sh", "demo", "4"); check("other size refused", rc == 1 and "already running" in o, o)
+for hours in ("0", "08", "13", "x"):
+    rc, o, d = run(w, "state-up.sh", "practice", hours); check(f"hours {hours} refused", rc == 1, o)
+
+w = world(acct="st", lease="leased", groups={STATE: session(), "rg-aia-practice": {**OURS, "managed": "tf"}})
+rc, o, d = run(w, "session-down.sh", TF_FAIL="1"); check("failed destroy keeps state", rc != 0 and STATE in d["groups"] and d["acct"], o)
+rc, o, d = run(w, "check-expiry.sh"); check("failed destroy is retried hourly", "expired=true" in o, o)
+d["groups"].update({"orphan": OURS, "NetworkWatcherRG": {}}); w.write_text(json.dumps(d))
+rc, o, d = run(w, "session-down.sh"); check("destroy clears lock, orphan and state", rc == 0 and d["groups"] == {} and d["lease"] == "broken", o)
+rc, o, d = run(w, "session-down.sh"); check("down with no session is safe", rc == 0, o)
+
+w = world(acct="st", groups={STATE: session(), "someone-else": {}})
+rc, o, d = run(w, "session-down.sh"); check("unknown group reported, kept, and state kept", rc != 0 and set(d["groups"]) == {STATE, "someone-else"} and "someone-else" in o, o)
+rc, o, d = run(world(vaults=["kv-x"]), "verify-empty.sh"); check("soft-deleted vault caught", rc == 1 and "kv-x" in o, o)
+rc, o, d = run(world(groups={STATE: session(**{"expires-at": ""})}), "check-expiry.sh"); check("missing expiry counts as expired", "expired=true" in o, o)
+
+zone = {"type": "Zone", "restrictionInfo": {"zones": ["2"]}}
+for name, changes, expect in (
+    ("passes with enough room", {}, None),
+    ("stops without the role", {"granted": 0}, "bootstrap.sh again"),
+    ("stops on a low family limit", {"usage": usage(10, 4)}, "only 4 are left"),
+    ("stops on a low total limit", {"usage": usage(4, 10)}, "only 4 are left"),
+    ("stops on a blocked zone", {"skus": sku(zone)}, "zone 2"),
+    ("stops on a blocked region", {"skus": sku({"type": "Location"})}, "not available to this subscription"),
+    ("stops on an unknown size", {"skus": []}, "does not exist"),
+):
+    rc, o, d = run(world(**changes), "preflight.sh")
+    check(f"preflight {name}", rc == 0 if expect is None else rc == 1 and expect in o, o)
+
+rc, o, d = run(world(states=["Pending", "Non-Compliant", "Compliant"]), "smoke-test.sh"); check("smoke test waits for healthy apps", rc == 0 and "healthy" in o, o)
+rc, o, d = run(world(states=["Non-Compliant"]), "smoke-test.sh", ATTEMPTS="2"); check("smoke test fails when apps stay broken", rc == 1 and "image pull failed" in o, o)
+
+sys.exit(bool(failures))

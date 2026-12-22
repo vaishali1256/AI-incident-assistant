@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Fake Terraform. 'destroy' drops managed groups from the JSON file."""
+import json, os, sys
+
+F = os.environ["FAKE"]
+d = json.load(open(F))
+if "destroy" in sys.argv:
+    if os.environ.get("TF_FAIL"):
+        sys.exit(1)
+    d["groups"] = {k: v for k, v in d["groups"].items() if v.get("managed") != "tf"}
+    json.dump(d, open(F, "w"))
+elif "show" in sys.argv:
+    pool = {"vm_size": "Standard_D2s_v5", "node_count": 3, "zones": ["1", "2", "3"]}
+    after = {"location": "eastus2", "default_node_pool": [pool]}
+    change = {"type": "azurerm_kubernetes_cluster", "change": {"actions": ["create"], "after": after}}
+    print(json.dumps({"resource_changes": [change]}))
+elif "output" in sys.argv:
+    print(json.dumps({"eastus2": {"name": "aks-1", "id": "/subscriptions/x"}}))

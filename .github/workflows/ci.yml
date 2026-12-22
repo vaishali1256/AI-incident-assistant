@@ -30,6 +30,21 @@ jobs:
         run: terraform -chdir=infra test
       - name: Check the scripts
         run: shellcheck -x scripts/*.sh
+      - name: Test the scripts against a fake Azure
+        run: python3 tests/test_scripts.py
+      - name: Check the Kubernetes files
+        env:
+          VERSION: 0.8.0
+          SHA256: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883"
+        run: |
+          file="$RUNNER_TEMP/kubeconform.tar.gz"
+          curl -fsSL -o "$file" "https://github.com/yannh/kubeconform/releases/download/v${VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "$SHA256  $file" | sha256sum --check
+          tar -xzf "$file" -C "$RUNNER_TEMP" kubeconform
+          set -o pipefail
+          for app in gitops/apps/*/; do
+            kubectl kustomize "$app" | "$RUNNER_TEMP/kubeconform" -strict -summary -kubernetes-version 1.36.0
+          done
       - name: Check the workflows
         env:
           VERSION: 1.7.12

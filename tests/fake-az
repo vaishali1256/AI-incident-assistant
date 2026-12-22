@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Fake Azure CLI. Only edits a JSON file; never contacts Azure."""
+import json, os, sys
+
+F = os.environ["FAKE"]
+d = json.load(open(F))
+a = sys.argv[1:]
+g = d["groups"]
+
+
+def opt(n):
+    return a[a.index(n) + 1] if n in a else None
+
+
+def save():
+    json.dump(d, open(F, "w"))
+
+
+c = " ".join(a[:4])
+if c.startswith("group exists"):
+    print(str(opt("--name") in g).lower())
+elif c.startswith("group create"):
+    tags, i = {}, a.index("--tags") + 1
+    while i < len(a) and not a[i].startswith("--"):
+        k, v = a[i].split("=", 1)
+        tags[k] = v
+        i += 1
+    g[opt("--name")] = tags
+    save()
+elif c.startswith("group show"):
+    print(g[opt("--name")].get(opt("--query").split('"')[1], ""))
+elif c.startswith("group update"):
+    k, v = opt("--set").split("=", 1)
+    g[opt("--name")][k.split(".", 1)[1]] = v
+    save()
+elif c.startswith("group delete"):
+    g.pop(opt("--name"))
+    if opt("--name") == "rg-aia-state":
+        d["acct"] = ""
+    save()
+elif c.startswith("group list"):
+    t = opt("--tag")
+    print("\n".join(n for n, v in g.items() if not t or v.get("project") == t.split("=")[1]))
+elif c.startswith("storage account list"):
+    print(d["acct"])
+elif c.startswith("storage account create"):
+    d["acct"] = opt("--name")
+    save()
+elif c.startswith("storage container create"):
+    if d["cfail"] > 0:
+        d["cfail"] -= 1
+        save()
+        sys.exit(1)
+elif c.startswith("storage blob exists"):
+    print("true")
+elif c.startswith("storage blob show"):
+    print(d["lease"])
+elif c.startswith("storage blob lease break"):
+    d["lease"] = "broken"
+    save()
+elif c.startswith("account show"):
+    print("sub-1")
+elif c.startswith("role assignment list"):
+    print(d["granted"])
+elif c.startswith("vm list-skus"):
+    print(json.dumps(d["skus"]))
+elif c.startswith("vm list-usage"):
+    print(json.dumps(d["usage"]))
+elif a[0] == "rest":
+    if "statuses" in opt("--query"):
+        print("image pull failed")
+    else:
+        print(d["states"].pop(0) if len(d["states"]) > 1 else d["states"][0])
+        save()
+elif "list-deleted" in a:
+    if a[0] == "keyvault":
+        print("\n".join(d["vaults"]))
+elif "list-deleted-workspaces" in a or c.startswith("resource list"):
+    pass
+else:
+    print("UNHANDLED", a, file=sys.stderr)
+    sys.exit(9)
