@@ -23,6 +23,8 @@ Phase 2 adds the platform that everything else runs on. A practice session costs
 
 ## Before anything is built
 
+New subscriptions are often refused some machine sizes. Session up therefore tries a list of similar sizes and uses the first one allowed in all three zones. It keeps that size until the session ends.
+
 The plan is checked first: does GitHub have the role it needs, is the machine size offered in all three zones, and are enough virtual CPUs left? Without this, a new subscription could fail halfway through.
 
 ## Try this

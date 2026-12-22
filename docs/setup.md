@@ -57,7 +57,7 @@ It keeps what already exists and adds what is missing.
 | Session down fails | Run it again. It is safe to repeat, and the hourly check also retries it |
 | "Still there" names a group you do not recognise | Look at it in the portal. The scripts never delete a group without this project's tag |
 | Sign-in fails with "no matching federated identity" | Run `bootstrap.sh` again. This can happen after the repository is renamed |
-| Session up says there are not enough virtual CPUs | Ask for a higher limit in the Azure portal under **Quotas**, then **Compute**. Run Session down while you wait |
+| Session up says no machine size works | The log lists the regions that would work. Change the region in `infra/envs`, or ask for a higher limit in the Azure portal under **Quotas**, then **Compute** |
 | Hourly checks have stopped | GitHub pauses scheduled workflows in public repositories after 60 days without activity. Turn it on again under **Actions** |
 
 ## When the project is finished

@@ -63,7 +63,8 @@ elif c.startswith("account show"):
 elif c.startswith("role assignment list"):
     print(d["granted"])
 elif c.startswith("vm list-skus"):
-    print(json.dumps(d["skus"]))
+    skus = d["skus"]
+    print(json.dumps(skus.get(opt("--location"), []) if isinstance(skus, dict) else skus))
 elif c.startswith("vm list-usage"):
     print(json.dumps(d["usage"]))
 elif a[0] == "rest":

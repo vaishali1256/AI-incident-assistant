@@ -24,8 +24,9 @@ def usage(cores, family):
     ]
 
 
-def sku(*restrictions):
-    return [{"name": "Standard_D2s_v5", "family": FAMILY, "restrictions": list(restrictions),
+def sku(*restrictions, name="Standard_D2s_v5", family=FAMILY):
+    return [{"name": name, "family": family, "restrictions": list(restrictions),
+             "locationInfo": [{"zones": ["3", "1", "2"]}],
              "capabilities": [{"name": "vCPUs", "value": "2"}]}]
 
 
@@ -86,6 +87,22 @@ for name, changes, expect in (
 ):
     rc, o, d = run(world(**changes), "preflight.sh")
     check(f"preflight {name}", rc == 0 if expect is None else rc == 1 and expect in o, o)
+
+# The first subscription this ran on: D2s_v5 blocked in every zone, with no quota.
+blocked = sku({"type": "Zone", "restrictionInfo": {"zones": ["1", "2", "3"]}})
+other = sku(name="Standard_D2as_v5", family="standardDASv5Family")
+room = usage(10, 0) + [{"name": {"value": "standardDASv5Family"}, "limit": "10", "currentValue": 0}]
+up = {STATE: session()}
+w = world(groups=up, skus=blocked + other, usage=room)
+rc, o, d = run(w, "pick-size.sh", "practice"); check("pick skips a blocked size", rc == 0 and o.splitlines()[0] == "Standard_D2as_v5", o)
+check("pick remembers the size", d["groups"][STATE].get("node-size") == "Standard_D2as_v5")
+rc, o, d = run(w, "state-up.sh", "practice", "2"); check("extending keeps the size", d["groups"][STATE].get("node-size") == "Standard_D2as_v5", o)
+d["usage"] = usage(0, 0); w.write_text(json.dumps(d))
+rc, o, d = run(w, "pick-size.sh", "practice"); check("a running session is not resized", rc == 0 and o.strip() == "Standard_D2as_v5", o)
+w = world(groups=up, skus={"eastus2": sku() + other, "centralus": blocked + other}, usage=usage(10, 10) + room[2:])
+rc, o, d = run(w, "pick-size.sh", "demo"); check("demo picks a size both regions allow", rc == 0 and o.splitlines()[0] == "Standard_D2as_v5", o)
+w = world(groups=up, skus={"eastus2": blocked, "westus3": sku()})
+rc, o, d = run(w, "pick-size.sh", "practice"); check("pick names a region that works", rc == 1 and "westus3 allows: Standard_D2s_v5" in o, o)
 
 rc, o, d = run(world(states=["Pending", "Non-Compliant", "Compliant"]), "smoke-test.sh"); check("smoke test waits for healthy apps", rc == 0 and "healthy" in o, o)
 rc, o, d = run(world(states=["Non-Compliant"]), "smoke-test.sh", ATTEMPTS="2"); check("smoke test fails when apps stay broken", rc == 1 and "image pull failed" in o, o)

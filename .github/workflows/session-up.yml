@@ -56,6 +56,11 @@ jobs:
         env:
           HOURS: ${{ inputs.hours }}
         run: scripts/state-up.sh "$SIZE" "$HOURS"
+      - name: Pick a machine size this subscription allows
+        run: |
+          node_size=$(scripts/pick-size.sh "$SIZE")
+          echo "Using $node_size" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "TF_VAR_node_size=$node_size" >> "$GITHUB_ENV"
       - run: scripts/tf-init.sh
       - name: Plan
         run: terraform -chdir=infra plan -input=false -var-file="envs/$SIZE.tfvars" -out=session.tfplan
