@@ -7,3 +7,17 @@ output "log_analytics_workspaces" {
   description = "Log Analytics workspace name in each region."
   value       = { for region, workspace in azurerm_log_analytics_workspace.main : region => workspace.name }
 }
+
+output "clusters" {
+  description = "Cluster name, group and ID in each region."
+  value = { for region, cluster in module.aks : region => {
+    id             = cluster.id
+    name           = cluster.name
+    resource_group = azurerm_resource_group.main[region].name
+  } }
+}
+
+output "registry" {
+  description = "Container registry name."
+  value       = azurerm_container_registry.main.name
+}

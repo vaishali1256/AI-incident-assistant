@@ -6,6 +6,8 @@ STATE_GROUP="rg-aia-state"
 STATE_CONTAINER="tfstate"
 STATE_KEY="session.tfstate"
 LOCATION="eastus2"
+GRANT_ROLE="Role Based Access Control Administrator"
+CLUSTER_ROLE="Azure Kubernetes Service RBAC Cluster Admin"
 
 fail() {
   echo "ERROR: $*" >&2

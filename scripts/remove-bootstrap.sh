@@ -18,12 +18,14 @@ client=$(az ad app list --display-name "$PROJECT-github" --query "[0].appId" --o
 if [[ -n "$client" ]]; then
   principal=$(az ad sp list --filter "appId eq '$client'" --query "[0].id" --output tsv)
   if [[ -n "$principal" ]]; then
-    for role in "Contributor" "Storage Blob Data Contributor"; do
+    for role in "$GRANT_ROLE" "Storage Blob Data Contributor" "Contributor"; do
       az role assignment delete --assignee "$principal" --role "$role" --scope "/subscriptions/$subscription"
     done
   fi
   az ad app delete --id "$client"
 fi
+me=$(az ad signed-in-user show --query id --output tsv)
+az role assignment delete --assignee "$me" --role "$CLUSTER_ROLE" --scope "/subscriptions/$subscription"
 az rest --method delete --output none \
   --url "https://management.azure.com/subscriptions/$subscription/providers/Microsoft.Consumption/budgets/$PROJECT?api-version=2023-11-01"
 for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do

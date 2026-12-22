@@ -39,6 +39,17 @@ Phase 1 is done when this passes twice:
 2. In the Azure portal, look for a resource group whose name starts with `rg-aia-practice`.
 3. Run **Session down**. It passes only if the subscription is empty.
 
+## After an update that needs more access
+
+Phase 2 lets GitHub give the cluster its own roles, so run the setup script once more. End any running session first. In Cloud Shell:
+
+```bash
+cd incident-assistant && git pull
+./scripts/bootstrap.sh vaishali1256/AI-incident-assistant you@example.com 100
+```
+
+It keeps what already exists and adds what is missing.
+
 ## If something goes wrong
 
 | Problem | What to do |
@@ -46,6 +57,7 @@ Phase 1 is done when this passes twice:
 | Session down fails | Run it again. It is safe to repeat, and the hourly check also retries it |
 | "Still there" names a group you do not recognise | Look at it in the portal. The scripts never delete a group without this project's tag |
 | Sign-in fails with "no matching federated identity" | Run `bootstrap.sh` again. This can happen after the repository is renamed |
+| Session up says there are not enough virtual CPUs | Ask for a higher limit in the Azure portal under **Quotas**, then **Compute**. Run Session down while you wait |
 | Hourly checks have stopped | GitHub pauses scheduled workflows in public repositories after 60 days without activity. Turn it on again under **Actions** |
 
 ## When the project is finished
