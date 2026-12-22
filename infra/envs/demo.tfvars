@@ -1,2 +1,3 @@
+# Both regions must allow the same machine size. Session up checks this.
 size    = "demo"
-regions = ["eastus2", "centralus"]
+regions = ["centralus", "eastus"]
