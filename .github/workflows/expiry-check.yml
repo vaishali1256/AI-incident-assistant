@@ -1,0 +1,42 @@
+name: Expiry check
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # AZURE_READY is set by scripts/bootstrap.sh.
+    if: vars.AZURE_READY == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: azure
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      expired: ${{ steps.expiry.outputs.expired }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - id: expiry
+        run: scripts/check-expiry.sh >> "$GITHUB_OUTPUT"
+
+  destroy:
+    needs: check
+    if: needs.check.outputs.expired == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/session-down.yml
+    secrets: inherit
