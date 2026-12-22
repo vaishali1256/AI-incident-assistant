@@ -11,14 +11,17 @@ hours="${2:?hours is required}"
 [[ "$size" == "practice" || "$size" == "demo" ]] || fail "size must be practice or demo."
 [[ "$hours" =~ ^([1-9]|1[0-2])$ ]] || fail "hours must be from 1 to 12."
 
+tags=("project=$PROJECT" "size=$size")
 if state_exists; then
   current=$(state_tag size)
   [[ "$current" == "$size" ]] || fail "A $current session is already running. Run session down first."
+  kept=$(state_tag node-size)
+  [[ "$kept" != Standard_* ]] || tags+=("node-size=$kept")
 fi
 
 expires=$(date -u -d "+${hours} hours" +%Y-%m-%dT%H:%M:%SZ)
 az group create --name "$STATE_GROUP" --location "$LOCATION" \
-  --tags "project=$PROJECT" "size=$size" "expires-at=$expires" --output none
+  --tags "${tags[@]}" "expires-at=$expires" --output none
 
 account=$(state_account)
 if [[ -z "$account" ]]; then
