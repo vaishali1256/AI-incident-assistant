@@ -99,9 +99,9 @@ check("pick remembers the size", d["groups"][STATE].get("node-size") == "Standar
 rc, o, d = run(w, "state-up.sh", "practice", "2"); check("extending keeps the size", d["groups"][STATE].get("node-size") == "Standard_D2as_v5", o)
 d["usage"] = usage(0, 0); w.write_text(json.dumps(d))
 rc, o, d = run(w, "pick-size.sh", "practice"); check("a running session is not resized", rc == 0 and o.strip() == "Standard_D2as_v5", o)
-w = world(groups=up, skus={"eastus2": sku() + other, "centralus": blocked + other}, usage=usage(10, 10) + room[2:])
+w = world(groups=up, skus={"centralus": sku() + other, "eastus": blocked + other}, usage=usage(10, 10) + room[2:])
 rc, o, d = run(w, "pick-size.sh", "demo"); check("demo picks a size both regions allow", rc == 0 and o.splitlines()[0] == "Standard_D2as_v5", o)
-w = world(groups=up, skus={"eastus2": blocked, "westus3": sku()})
+w = world(groups=up, skus={"centralus": blocked, "westus3": sku()})
 rc, o, d = run(w, "pick-size.sh", "practice"); check("pick names a region that works", rc == 1 and "westus3 allows: Standard_D2s_v5" in o, o)
 
 rc, o, d = run(world(states=["Pending", "Non-Compliant", "Compliant"]), "smoke-test.sh"); check("smoke test waits for healthy apps", rc == 0 and "healthy" in o, o)
