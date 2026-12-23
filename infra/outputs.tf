@@ -21,3 +21,10 @@ output "registry" {
   description = "Container registry name."
   value       = azurerm_container_registry.main.name
 }
+
+output "intake" {
+  description = "Function app that receives alerts."
+  value = merge(module.alert_pipeline.function_app, {
+    resource_group = azurerm_resource_group.main[var.regions[0]].name
+  })
+}

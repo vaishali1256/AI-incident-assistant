@@ -7,6 +7,7 @@ STATE_CONTAINER="tfstate"
 STATE_KEY="session.tfstate"
 LOCATION="eastus2"
 GRANT_ROLE="Role Based Access Control Administrator"
+ALERT_APP="$PROJECT-alerts"
 CLUSTER_ROLE="Azure Kubernetes Service RBAC Cluster Admin"
 
 fail() {
@@ -27,4 +28,24 @@ state_exists() {
 
 state_account() {
   az storage account list --resource-group "$STATE_GROUP" --query "[0].name" --output tsv
+}
+
+APPS=(shop worker)
+
+# The tag is Git's own fingerprint of the app's folder. The same code always
+# has the same tag, and any change gives a new one.
+app_version() {
+  git -C "$(dirname "${BASH_SOURCE[0]}")/.." rev-parse "HEAD:apps/$1"
+}
+
+# Address of an app image in GitHub's registry, which allows only small letters.
+app_image() {
+  local version
+  version=$(app_version "$1") || fail "apps/$1 is not in this commit."
+  echo "ghcr.io/${GITHUB_REPOSITORY,,}/$1:$version"
+}
+
+ghcr_login() {
+  docker login ghcr.io --username "$GHCR_USER" --password-stdin <<<"$GHCR_TOKEN" >/dev/null 2>&1 ||
+    fail "Could not sign in to ghcr.io."
 }

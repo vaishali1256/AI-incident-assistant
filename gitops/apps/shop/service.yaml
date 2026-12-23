@@ -1,0 +1,13 @@
+# Reachable inside the namespace only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+spec:
+  type: ClusterIP
+  selector:
+    app: shop
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

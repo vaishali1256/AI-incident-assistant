@@ -10,7 +10,7 @@ Phase 2 adds the platform that everything else runs on. A practice session costs
 | Cluster | AKS Standard tier, 3 nodes, one in each zone | Losing a zone leaves two nodes running |
 | Pod network | Azure CNI overlay with Cilium | Pods do not use up network addresses, and network policies are enforced |
 | Registry | Azure Container Registry, no admin password | Nodes pull images with their own identity |
-| Key Vault | Azure roles, reachable only from the node subnet | Empty for now; phase 3 is the first to use it |
+| Key Vault | Azure roles, reachable only from the node subnet | Empty for now, because every app so far signs in with an identity |
 | Monitoring | Container logs, Kubernetes events and the audit log, in Log Analytics | Phase 4 reads these logs to find causes |
 | Delivery | Flux installs `gitops/` from the `main` branch | The pipeline never needs access to the cluster |
 

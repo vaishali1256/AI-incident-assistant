@@ -16,9 +16,13 @@ resource "azurerm_subnet" "nodes" {
   address_prefixes                = [cidrsubnet(var.address_space, 6, 0)] # /22
   default_outbound_access_enabled = false
 
-  # Lets the Key Vault firewall accept traffic from this subnet only.
+  # Lets the firewalls of these services accept traffic from this subnet only.
   service_endpoint {
     service = "Microsoft.KeyVault"
+  }
+
+  service_endpoint {
+    service = "Microsoft.AzureCosmosDB"
   }
 }
 

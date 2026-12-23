@@ -211,18 +211,19 @@ resource "azurerm_kubernetes_flux_configuration" "apps" {
   }
 
   # The first try can fail because images arrive just after the cluster.
-  kustomizations {
-    name                       = "hello"
-    path                       = "./gitops/apps/hello"
-    wait                       = true
-    garbage_collection_enabled = true
-    sync_interval_in_seconds   = 120
-    retry_interval_in_seconds  = 60
-    timeout_in_seconds         = 180
+  dynamic "kustomizations" {
+    for_each = var.apps
+    content {
+      name                       = kustomizations.key
+      path                       = "./gitops/apps/${kustomizations.key}"
+      wait                       = true
+      garbage_collection_enabled = true
+      sync_interval_in_seconds   = 120
+      retry_interval_in_seconds  = 60
+      timeout_in_seconds         = 180
 
-    post_build {
-      substitute = {
-        registry = var.registry_login_server
+      post_build {
+        substitute = merge({ registry = var.registry_login_server }, kustomizations.value)
       }
     }
   }

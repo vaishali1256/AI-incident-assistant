@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Fake Docker. An image exists once the counter in the JSON file reaches zero."""
+import json, os, sys
+
+F = os.environ["FAKE"]
+d = json.load(open(F))
+if sys.argv[1] == "manifest" and d["image_wait"] > 0:
+    d["image_wait"] -= 1
+    json.dump(d, open(F, "w"))
+    sys.exit(1)
+elif sys.argv[1] in ("build", "push"):
+    d["docker"].append(sys.argv[1])
+    json.dump(d, open(F, "w"))

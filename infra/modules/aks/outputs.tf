@@ -9,6 +9,6 @@ output "name" {
 }
 
 output "oidc_issuer_url" {
-  description = "Used to connect pod identities to Azure from phase 3."
+  description = "Used to connect pod identities to Azure."
   value       = azurerm_kubernetes_cluster.main.oidc_issuer_url
 }
