@@ -7,4 +7,5 @@ resources:
   - traffic.yaml
   - service.yaml
   - network-policy.yaml
+  - runner-access.yaml
   - disruption-budget.yaml

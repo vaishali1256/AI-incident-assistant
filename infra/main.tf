@@ -92,8 +92,14 @@ module "aks" {
 
   # Each folder in gitops/apps, and the values Flux fills into its files.
   apps = {
-    hello     = {}
-    shop      = { version = var.app_versions.shop }
-    assistant = merge(module.alert_pipeline.worker_settings, module.ai.endpoints, { version = var.app_versions.worker })
+    hello = {}
+    shop  = { version = var.app_versions.shop }
+    assistant = merge(module.alert_pipeline.app_settings, module.ai.endpoints, {
+      worker_version = var.app_versions.worker
+      web_version    = var.app_versions.web
+      runner_version = var.app_versions.runner
+      tenant_id      = data.azurerm_client_config.current.tenant_id
+      page_client_id = var.web_app_client_id
+    })
   }
 }

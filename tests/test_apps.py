@@ -1,34 +1,43 @@
 #!/usr/bin/env python3
 """Tests the apps without Azure. Needs the packages in apps/*/requirements.txt."""
 import base64
+import datetime
 import json
 import os
 import pathlib
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 APPS = pathlib.Path(__file__).resolve().parent.parent / "apps"
-for folder in (APPS / "shop", APPS / "worker", APPS / "intake", APPS.parent / "scripts", APPS.parent / "evals"):
+for folder in (APPS / "shop", APPS / "worker", APPS / "intake", APPS / "web", APPS / "runner", APPS.parent / "scripts", APPS.parent / "evals"):
     sys.path.insert(0, str(folder))
 os.environ["HEARTBEAT_FILE"] = os.path.join(tempfile.mkdtemp(), "heartbeat")
 
+import actions
 import alerts
 import azure.functions as func
 import function_app
 import azure_ai
 import diagnosis
 import incidents
+import jwt
+import kubernetes
 import load_runbooks
 import main as worker
+import runner
 import score
 import server
+import web
 from azure.servicebus.exceptions import ServiceBusError
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
 
 MONITOR = "461e8683-5575-4561-ac7f-899cc907d62a"
 GUID = "ABCDEF00-1111-2222-3333-444455556666"
@@ -322,6 +331,9 @@ class Shop(unittest.TestCase):
 
         with mock.patch.object(server, "FAULT_FILE", fault), mock.patch.object(server, "log") as log:
             self.assertEqual(call("/orders", b"{}"), 201)
+            with mock.patch.object(server, "VERSION", "2.0.0"):
+                self.assertEqual(call("/orders", b"{}"), 500)
+                self.assertIn("AttributeError", log.call_args.kwargs["exception"])
             fault.write_text("errors\n")
             self.assertEqual(call("/orders", b"{}"), 503)
             self.assertEqual(log.call_args.args[0], "order_failed")
@@ -331,6 +343,180 @@ class Shop(unittest.TestCase):
             self.assertEqual(call("/healthz"), 200)
             fault.write_text("")
             self.assertEqual(call("/orders", b"{}"), 201)
+
+
+class ApprovalPage(unittest.TestCase):
+    """Signs real tokens with a test key, so the page's own checks are what is tested."""
+
+    TENANT, CLIENT = "11111111-0000-0000-0000-000000000000", "22222222-0000-0000-0000-000000000000"
+    KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ACTION = {"type": "rollback_deployment", "deployment": "shop", "replicas": 0}
+
+    def setUp(self):
+        self.approvals = {}
+        self.incident = {"id": "i1", "title": "t", "status": "open", "context": {"namespace": "shop"},
+                         "diagnosis": {"cause": "bad-release", "action": dict(self.ACTION)}}
+        records = mock.Mock()
+        records.recent.return_value = [{"id": "i1"}]
+        records.incident.side_effect = {"i1": self.incident}.get
+        records.approval.side_effect = self.approvals.get
+        records.decide.side_effect = lambda item: self.approvals.setdefault(item["id"], item) is item
+        web.app.dependency_overrides[web.store] = lambda: records
+        keys = mock.Mock()
+        keys.get_signing_key_from_jwt.return_value.key = self.KEY.public_key()
+        for patch in (mock.patch.dict(os.environ, TENANT_ID=self.TENANT, WEB_CLIENT_ID=self.CLIENT),
+                      mock.patch.object(web, "signing_keys", return_value=keys)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(web.app.dependency_overrides.clear)
+        self.browser = TestClient(web.app)
+
+    def token(self, key=None, **changes):
+        claims = {"aud": self.CLIENT, "iss": f"https://login.microsoftonline.com/{self.TENANT}/v2.0",
+                  "exp": int(time.time()) + 600, "oid": "person-1", "preferred_username": "ann@example.com",
+                  "roles": ["Approver"], **changes}
+        return {"Authorization": "Bearer " + jwt.encode(claims, key or self.KEY, algorithm="RS256")}
+
+    def decide(self, headers, decision="approve", action=None, incident="i1"):
+        return self.browser.post(f"/api/incidents/{incident}/decision", headers=headers,
+                                 json={"decision": decision, "action": action or self.ACTION}).status_code
+
+    def test_nobody_gets_in_without_a_valid_token(self):
+        stranger = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        unsigned = jwt.encode({"aud": self.CLIENT, "roles": ["Approver"]}, None, algorithm="none")
+        for headers in ({}, {"Authorization": f"Bearer {unsigned}"}, self.token(key=stranger), self.token(exp=1),
+                        self.token(aud="another-app"), self.token(iss="https://login.microsoftonline.com/other/v2.0")):
+            self.assertEqual(self.browser.get("/api/incidents", headers=headers).status_code, 401)
+            self.assertEqual(self.decide(headers), 401)
+        self.assertEqual(self.approvals, {})
+
+    def test_roles(self):
+        nobody, viewer = self.token(roles=[]), self.token(roles=["Viewer"])
+        self.assertEqual(self.browser.get("/api/incidents", headers=nobody).status_code, 403)
+        self.assertFalse(self.browser.get("/api/incidents", headers=viewer).json()["can_approve"])
+        self.assertEqual(self.decide(viewer), 403)
+        self.assertEqual(self.approvals, {})
+
+    def test_an_approver_decides_once(self):
+        self.assertEqual(self.decide(self.token()), 201)
+        self.assertEqual(self.decide(self.token(oid="person-2"), "reject"), 409)
+        saved = self.approvals["i1"]
+        self.assertEqual((saved["decision"], saved["byId"], saved["namespace"]), ("approve", "person-1", "shop"))
+        shown = self.browser.get("/api/incidents/i1", headers=self.token()).json()
+        self.assertEqual(shown["approval"]["by"], "ann@example.com")
+
+    def test_only_the_stored_proposal_can_be_approved(self):
+        self.assertEqual(self.decide(self.token(), action={**self.ACTION, "deployment": "other"}), 409)
+        self.assertEqual(self.decide(self.token(), "maybe"), 400)
+        self.assertEqual(self.decide(self.token(), incident="i2"), 409)
+        self.incident["diagnosis"]["action"]["type"] = "none"
+        self.assertEqual(self.decide(self.token(), action=self.incident["diagnosis"]["action"]), 409)
+        self.assertEqual(self.approvals, {})
+
+    def test_the_page_itself(self):
+        page = self.browser.get("/")
+        self.assertIn("Incident assistant", page.text)
+        self.assertIn("frame-ancestors 'none'", page.headers["content-security-policy"])
+
+
+class FakeKubernetes(BaseHTTPRequestHandler):
+    """Enough of the Kubernetes API to check what the runner really sends."""
+
+    def do_GET(self):
+        self.answer(self.server.deployment if "/deployments/" in self.path else {"items": self.server.replica_sets})
+
+    def do_PATCH(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.patches.append((self.path.split("?")[0], self.headers["Content-Type"], body))
+        self.answer({}, self.server.patch_status)
+
+    def answer(self, body, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
+    def log_message(self, *args):
+        pass
+
+
+def replica_set(revision, created, version, owner="uid-1"):
+    return {"metadata": {"creationTimestamp": created, "annotations": {actions.REVISION: str(revision)},
+                         "ownerReferences": [{"uid": owner}]},
+            "spec": {"template": {"metadata": {"labels": {"app": "shop", actions.HASH: "x"}}, "spec": {"v": version}}}}
+
+
+class Runner(unittest.TestCase):
+    ROLLBACK = {"type": "rollback_deployment", "deployment": "shop", "replicas": 0}
+    PATH = "/apis/apps/v1/namespaces/shop/deployments/shop"
+
+    def setUp(self):
+        self.api = ThreadingHTTPServer(("127.0.0.1", 0), FakeKubernetes)
+        self.api.patches, self.api.patch_status = [], 200
+        self.api.deployment = {
+            "metadata": {"uid": "uid-1", "resourceVersion": "77", "generation": 2}, "spec": {"replicas": 2},
+            "status": {"observedGeneration": 2, "replicas": 2, "updatedReplicas": 2, "availableReplicas": 2}}
+        self.api.replica_sets = [replica_set(9, "2026-01-09T00:00:00Z", "someone else's", owner="uid-2"),
+                                 replica_set(1, "2026-01-01T00:00:00Z", "good"), replica_set(2, "2026-01-02T00:00:00Z", "bad")]
+        threading.Thread(target=self.api.serve_forever, daemon=True).start()
+        self.addCleanup(self.api.server_close)
+        self.addCleanup(self.api.shutdown)
+        settings = kubernetes.client.Configuration(host=f"http://127.0.0.1:{self.api.server_port}")
+        self.cluster = actions.Cluster(kubernetes.client.AppsV1Api(kubernetes.client.ApiClient(settings)))
+        self.approvals = mock.Mock()
+        self.approvals.claim.return_value = True
+
+    def carry_out(self, action, age=0, namespace="shop"):
+        now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
+        approval = {"id": "i1", "action": action, "namespace": namespace, "byId": "person-1",
+                    "at": (now - datetime.timedelta(minutes=age)).isoformat()}
+        with mock.patch.object(runner, "log"):
+            runner.carry_out(approval, self.approvals, self.cluster, now)
+        return self.approvals.set_result.call_args.args[1:]
+
+    def test_rollback_puts_back_the_previous_version(self):
+        self.assertEqual(self.carry_out(self.ROLLBACK), ("done", "Rolled shop back to revision 1. All pods are healthy."))
+        [(path, kind, body)] = self.api.patches
+        self.assertEqual((path, kind), (self.PATH, "application/json-patch+json"))
+        self.assertEqual(body[0], {"op": "test", "path": "/metadata/resourceVersion", "value": "77"})
+        self.assertEqual(body[1]["value"], {"metadata": {"labels": {"app": "shop"}}, "spec": {"v": "good"}})
+
+    def test_a_second_rollback_is_refused(self):
+        self.api.replica_sets[1]["metadata"]["annotations"][actions.REVISION] = "3"
+        status, message = self.carry_out(self.ROLLBACK)
+        self.assertEqual((status, self.api.patches), ("failed", []))
+        self.assertIn("already", message)
+
+    def test_restart_and_scale(self):
+        for kind, replicas in (("restart_deployment", 0), ("scale_deployment", 4)):
+            self.assertEqual(self.carry_out({"type": kind, "deployment": "shop", "replicas": replicas})[0], "done")
+        restart, scale = self.api.patches
+        self.assertEqual(restart[:2], (self.PATH, "application/strategic-merge-patch+json"))
+        self.assertIn(actions.RESTARTED, restart[2]["spec"]["template"]["metadata"]["annotations"])
+        self.assertEqual(scale[2], {"spec": {"replicas": 4}})
+
+    def test_a_change_that_kubernetes_refuses_is_reported(self):
+        self.api.patch_status = 409
+        self.assertEqual(self.carry_out(self.ROLLBACK)[0], "failed")
+
+    def test_unsafe_approvals_change_nothing(self):
+        for action, options in ((self.ROLLBACK, {"age": 16}), (self.ROLLBACK, {"namespace": "kube-system"}),
+                                ({**self.ROLLBACK, "type": "delete_deployment"}, {}),
+                                ({"type": "scale_deployment", "deployment": "shop", "replicas": 0}, {}),
+                                ({"type": "scale_deployment", "deployment": "shop", "replicas": 6}, {})):
+            self.assertEqual(self.carry_out(action, **options)[0], "failed")
+        self.assertEqual(self.api.patches, [])
+
+    def test_an_approval_runs_only_once(self):
+        self.approvals.claim.return_value = False
+        runner.carry_out({"id": "i1"}, self.approvals, self.cluster)
+        self.assertEqual(self.api.patches, [])
+        self.approvals.set_result.assert_not_called()
+
+    def test_unhealthy_pods_are_not_a_success(self):
+        self.api.deployment["status"]["availableReplicas"] = 1
+        with self.assertRaises(TimeoutError):
+            actions.wait_until_ready(self.cluster, "shop", seconds=0.05, pause=0.01)
 
 
 if __name__ == "__main__":

@@ -11,21 +11,23 @@ output "function_app" {
   }
 }
 
-output "worker_identity" {
-  description = "Identity the worker pods use."
-  value = {
-    id           = azurerm_user_assigned_identity.worker.id
-    client_id    = azurerm_user_assigned_identity.worker.client_id
-    principal_id = azurerm_user_assigned_identity.worker.principal_id
-  }
+output "app_identities" {
+  description = "Azure identity of each app in the cluster."
+  value = { for app, identity in azurerm_user_assigned_identity.app : app => {
+    id           = identity.id
+    client_id    = identity.client_id
+    principal_id = identity.principal_id
+  } }
 }
 
-output "worker_settings" {
-  description = "Values Flux fills into the worker's Kubernetes files."
-  value = {
-    worker_client_id     = azurerm_user_assigned_identity.worker.client_id
-    servicebus_namespace = local.servicebus_host
-    servicebus_queue     = azurerm_servicebus_queue.alerts.name
-    cosmos_endpoint      = azurerm_cosmosdb_account.main.endpoint
-  }
+output "app_settings" {
+  description = "Values Flux fills into the assistant's Kubernetes files."
+  value = merge(
+    { for app, identity in azurerm_user_assigned_identity.app : "${app}_client_id" => identity.client_id },
+    {
+      servicebus_namespace = local.servicebus_host
+      servicebus_queue     = azurerm_servicebus_queue.alerts.name
+      cosmos_endpoint      = azurerm_cosmosdb_account.main.endpoint
+    }
+  )
 }

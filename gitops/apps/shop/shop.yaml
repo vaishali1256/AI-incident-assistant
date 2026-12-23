@@ -2,6 +2,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: shop
+  annotations:
+    # Flux creates the shop, and then leaves it alone. Otherwise it would undo
+    # a release, a rollback or a new replica count within two minutes.
+    kustomize.toolkit.fluxcd.io/ssa: IfNotPresent
 spec:
   replicas: 2
   selector:
@@ -30,6 +34,9 @@ spec:
         - name: shop
           # Flux fills in this session's registry address and image version.
           image: ${registry}/shop:${version}
+          env:
+            - name: SHOP_VERSION
+              value: "1.0.0"
           ports:
             - name: http
               containerPort: 8080

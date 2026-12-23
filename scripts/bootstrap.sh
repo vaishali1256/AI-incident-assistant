@@ -44,7 +44,7 @@ fi
 read -r -p "Set up this subscription for $repo? Type yes: " answer
 [[ "$answer" == "yes" ]] || fail "Stopped. Nothing was changed."
 
-echo "1/6 Turning on the Azure services the project uses"
+echo "1/7 Turning on the Azure services the project uses"
 for provider in Microsoft.Storage Microsoft.OperationalInsights Microsoft.Insights \
   Microsoft.Network Microsoft.Compute Microsoft.ContainerService Microsoft.ContainerRegistry \
   Microsoft.KeyVault Microsoft.ManagedIdentity Microsoft.ServiceBus Microsoft.DocumentDB \
@@ -56,7 +56,7 @@ for provider in Microsoft.Storage Microsoft.OperationalInsights Microsoft.KeyVau
   az provider register --namespace "$provider" --wait --output none
 done
 
-echo "2/6 Creating the sign-in identity"
+echo "2/7 Creating the sign-in identity"
 client=$(az ad app list --display-name "$app_name" --query "[0].appId" --output tsv)
 if [[ -z "$client" ]]; then
   client=$(az ad app create --display-name "$app_name" --sign-in-audience AzureADMyOrg --query appId --output tsv)
@@ -90,7 +90,7 @@ elif [[ "$existing" != "$subject" ]]; then
     --federated-credential-id github-azure-environment --parameters "$credential" --output none
 fi
 
-echo "3/6 Giving it access to this subscription only"
+echo "3/7 Giving it access to this subscription only"
 for role in "Contributor" "Storage Blob Data Contributor"; do
   retry az role assignment create --assignee-object-id "$principal" \
     --assignee-principal-type ServicePrincipal --role "$role" \
@@ -130,7 +130,7 @@ me=$(az ad signed-in-user show --query id --output tsv)
 az role assignment create --assignee-object-id "$me" --assignee-principal-type User \
   --role "$CLUSTER_ROLE" --scope "/subscriptions/$subscription" --output none
 
-echo "4/6 Letting Azure Monitor sign in to the alert receiver"
+echo "4/7 Letting Azure Monitor sign in to the alert receiver"
 # This registration stands for the function that receives alerts. It has no
 # password. Azure Monitor asks Entra ID for a token to it, and the function
 # accepts only that token.
@@ -175,7 +175,52 @@ fi
 # Azure lets only an owner of the registration point an action group at it.
 retry az ad app owner add --id "$alert_client" --owner-object-id "$principal"
 
-echo "5/6 Setting the budget alert at \$$budget a month"
+echo "5/7 Setting up sign-in for the approval page"
+# The page signs people in from the browser, so it needs no password either.
+# Only people who are given a role here can open it.
+web_scope="0b8d3f52-7c1e-4f69-a2d4-91e6b5c7a810"
+web_approver="c4a7e9d1-2b36-4c58-8f0a-6d13e2b9f745"
+web_viewer="d95b1f60-8e24-47a3-b7c9-3a50f8e61d2c"
+
+web_client=$(az ad app list --display-name "$WEB_APP" --query "[0].appId" --output tsv)
+if [[ -z "$web_client" ]]; then
+  web_client=$(az ad app create --display-name "$WEB_APP" --sign-in-audience AzureADMyOrg --query appId --output tsv)
+fi
+web_object=$(retry az ad app show --id "$web_client" --query id --output tsv)
+web_settings=$(jq -n --arg uri "api://$web_client" --arg scope "$web_scope" --arg approver "$web_approver" --arg viewer "$web_viewer" '
+  def role($id; $name; $text): {id: $id, value: $name, displayName: $name, description: $text, isEnabled: true, allowedMemberTypes: ["User"]};
+  {
+    identifierUris: [$uri],
+    spa: {redirectUris: ["http://localhost:8080/"]},
+    api: {requestedAccessTokenVersion: 2, oauth2PermissionScopes: [{
+      id: $scope, value: "access", type: "User", isEnabled: true,
+      adminConsentDisplayName: "Use the incident assistant", adminConsentDescription: "Lets the page call its own server",
+      userConsentDisplayName: "Use the incident assistant", userConsentDescription: "Lets the page call its own server"
+    }]},
+    appRoles: [
+      role($approver; "Approver"; "Can approve or reject a proposed fix"),
+      role($viewer; "Viewer"; "Can read incidents")
+    ]
+  }')
+retry az rest --method patch --url "$graph/applications/$web_object" --body "$web_settings" --output none
+web_principal=$(service_principal "$web_client")
+retry az rest --method patch --url "$graph/servicePrincipals/$web_principal" \
+  --body '{"appRoleAssignmentRequired": true}' --output none
+# Agrees once, for everyone with a role, that the page may read who they are.
+retry az ad app permission grant --id "$web_client" --api "$web_client" --scope access --output none
+retry az ad app permission grant --id "$web_client" --api 00000003-0000-0000-c000-000000000000 \
+  --scope openid profile offline_access --output none
+
+assigned=$(az rest --method get --url "$graph/servicePrincipals/$web_principal/appRoleAssignedTo" \
+  --query "value[?principalId=='$me' && appRoleId=='$web_approver'] | [0].id" --output tsv)
+if [[ -z "$assigned" ]]; then
+  assignment=$(jq -n --arg principal "$me" --arg resource "$web_principal" --arg role "$web_approver" \
+    '{principalId: $principal, resourceId: $resource, appRoleId: $role}')
+  retry az rest --method post --url "$graph/servicePrincipals/$web_principal/appRoleAssignedTo" \
+    --body "$assignment" --output none
+fi
+
+echo "6/7 Setting the budget alert at \$$budget a month"
 budget_url="https://management.azure.com/subscriptions/$subscription/providers/Microsoft.Consumption/budgets/$PROJECT?api-version=2023-11-01"
 budget_body=$(jq -n --argjson amount "$budget" --arg email "$email" --arg start "$(date -u +%Y-%m-01T00:00:00Z)" '{
   properties: {
@@ -191,7 +236,7 @@ if ! az rest --method get --url "$budget_url" --output none 2>/dev/null; then
   az rest --method put --url "$budget_url" --body "$budget_body" --output none || budget_ok=false
 fi
 
-echo "6/6 Connecting the GitHub repository"
+echo "7/7 Connecting the GitHub repository"
 reviewer=$(gh api user --jq .id)
 jq -n '{deployment_branch_policy: {protected_branches: false, custom_branch_policies: true}}' |
   gh api --method PUT "repos/$repo/environments/azure" --input - >/dev/null
@@ -206,6 +251,7 @@ gh secret set AZURE_TENANT_ID --repo "$repo" --body "$tenant"
 gh secret set AZURE_SUBSCRIPTION_ID --repo "$repo" --body "$subscription"
 gh variable set ALERT_APP_CLIENT_ID --repo "$repo" --body "$alert_client"
 gh variable set ALERT_APP_OBJECT_ID --repo "$repo" --body "$alert_object"
+gh variable set WEB_APP_CLIENT_ID --repo "$repo" --body "$web_client"
 gh variable set AZURE_READY --repo "$repo" --body true
 
 echo

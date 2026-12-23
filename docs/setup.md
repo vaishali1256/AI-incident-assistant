@@ -41,7 +41,7 @@ Phase 1 is done when this passes twice:
 
 ## After an update that needs more access
 
-Some phases need more access, so run the setup script once more after merging them. Phase 2 lets GitHub give the cluster its own roles. Phase 3 lets Azure Monitor sign in to the alert receiver. Phase 4 lets GitHub load the runbooks into the search. End any running session first. In Cloud Shell:
+Some phases need more access, so run the setup script once more after merging them. Phase 2 lets GitHub give the cluster its own roles. Phase 3 lets Azure Monitor sign in to the alert receiver. Phase 4 lets GitHub load the runbooks into the search. Phase 5 registers the approval page for sign-in. End any running session first. In Cloud Shell:
 
 ```bash
 cd incident-assistant && git pull

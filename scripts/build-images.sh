@@ -13,7 +13,7 @@ for app in "${APPS[@]}"; do
     continue
   fi
   # The label connects the package to this repository, so its workflows can read it.
-  docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+  try_again docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
     --tag "$image" "$here/../apps/$app"
-  docker push "$image"
+  try_again docker push "$image"
 done

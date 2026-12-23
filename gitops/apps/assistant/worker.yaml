@@ -33,7 +33,7 @@ spec:
               app: worker
       containers:
         - name: worker
-          image: ${registry}/worker:${version}
+          image: ${registry}/worker:${worker_version}
           env:
             - name: SERVICEBUS_NAMESPACE
               value: ${servicebus_namespace}

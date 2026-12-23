@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Incident assistant</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Incident assistant</h1>
+    <span id="who"></span>
+    <button id="sign" type="button" hidden>Sign in</button>
+  </header>
+  <p id="notice" role="status"></p>
+  <main>
+    <nav id="list" aria-label="Incidents"></nav>
+    <article id="detail" aria-live="polite"></article>
+  </main>
+  <script src="msal-browser.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

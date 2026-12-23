@@ -26,7 +26,7 @@ The model can be wrong, and a log can contain text written by an attacker. So th
 - It has no access to the cluster or to Azure. It receives text and returns text.
 - Every line it cites must exist, and the runbook passage must match the cause. Otherwise it is asked once more, and then the answer becomes "unknown".
 - Actions come from a list of three: restart, roll back or scale. The deployment must be one that was seen in the evidence. Anything else is dropped.
-- Nothing carries out an action yet. Phase 5 adds that, after a person approves.
+- Nothing is carried out until a person approves it. [Phase 5](phase-5-explained.md) covers that.
 
 These checks prove that the evidence exists. They cannot prove that the conclusion is right. The score measures that.
 

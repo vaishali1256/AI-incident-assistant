@@ -1,0 +1,28 @@
+# What the assistant's action runner may do, and only in this namespace: read
+# versions of the shop, and change the shop's deployment. It cannot delete
+# anything, read secrets or touch the traffic pod.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: incident-runner
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [shop]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: incident-runner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: incident-runner
+subjects:
+  - kind: ServiceAccount
+    name: runner
+    namespace: assistant

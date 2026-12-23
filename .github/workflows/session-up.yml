@@ -30,6 +30,7 @@ env:
   PLAN: ${{ github.run_id }}.tfplan
   TF_VAR_alert_app_client_id: ${{ vars.ALERT_APP_CLIENT_ID }}
   TF_VAR_alert_app_object_id: ${{ vars.ALERT_APP_OBJECT_ID }}
+  TF_VAR_web_app_client_id: ${{ vars.WEB_APP_CLIENT_ID }}
   GHCR_USER: ${{ github.actor }}
 
 jobs:
@@ -50,7 +51,7 @@ jobs:
           persist-credentials: false
       - name: Check that the setup script has been run for this version
         run: |
-          if [[ -z "$TF_VAR_alert_app_client_id" || -z "$TF_VAR_alert_app_object_id" ]]; then
+          if [[ -z "$TF_VAR_alert_app_client_id" || -z "$TF_VAR_alert_app_object_id" || -z "$TF_VAR_web_app_client_id" ]]; then
             echo "::error::Run scripts/bootstrap.sh again in Cloud Shell. See 'After an update' in docs/setup.md. Nothing was built."
             exit 1
           fi

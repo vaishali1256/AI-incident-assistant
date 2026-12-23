@@ -2,17 +2,21 @@
 
 The file named by FAULT_FILE decides how it behaves. When the file holds one
 of the names in FAULTS, every order fails. Without the file, the shop works.
+
+SHOP_VERSION chooses the release. Release 2.0.0 contains a bug on purpose, so
+that there is a bad release to roll back.
 """
 import json
 import os
 import pathlib
 import signal
 import threading
+import traceback
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+VERSION = os.environ.get("SHOP_VERSION", "1.0.0")
 FAULT_FILE = pathlib.Path(os.environ.get("FAULT_FILE", "/etc/shop-fault/mode"))
-
 
 FAULTS = {
     "errors": {"reason": "payment service refused the connection", "payment_url": "https://payments.invalid"},
@@ -30,6 +34,14 @@ def fault_mode():
         return FAULT_FILE.read_text(encoding="utf-8").strip()
     except (FileNotFoundError, NotADirectoryError):
         return ""
+
+
+def total(order):
+    """Adds up an order. Release 2.0.0 forgot that a discount is optional."""
+    price, discount = 20, None
+    if VERSION == "2.0.0":
+        return price - discount.amount
+    return price - (discount.amount if discount else 0)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -52,7 +64,14 @@ class Handler(BaseHTTPRequestHandler):
             log("order_failed", level="error", order=order, **fault)
             self.reply(503, {"error": "the order could not be placed"})
             return
-        log("order_placed", level="info", order=order)
+        try:
+            total(order)
+        except AttributeError:
+            log("order_failed", level="error", order=order, version=VERSION,
+                reason="unhandled exception", exception=traceback.format_exc(limit=1))
+            self.reply(500, {"error": "the order could not be placed"})
+            return
+        log("order_placed", level="info", order=order, version=VERSION)
         self.reply(201, {"order": order})
 
     def reply(self, status, body):
@@ -71,7 +90,7 @@ def main():
     server = ThreadingHTTPServer(("", int(os.environ.get("PORT", "8080"))), Handler)
     # shutdown() must run in another thread than serve_forever().
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown).start())
-    log("shop_started", level="info")
+    log("shop_started", level="info", version=VERSION)
     server.serve_forever()
 
 

@@ -8,6 +8,8 @@ on:
     paths:
       - apps/shop/**
       - apps/worker/**
+      - apps/web/**
+      - apps/runner/**
       - scripts/build-images.sh
       - .github/workflows/images.yml
   workflow_dispatch:

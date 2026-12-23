@@ -35,16 +35,23 @@ jobs:
       # The container has the same Python version as the alert receiver in Azure.
       - name: Test the apps
         run: |
+          source scripts/common.sh
+          try_again docker pull --quiet public.ecr.aws/docker/library/python:3.13-slim
           docker run --rm --volume "$PWD:/code:ro" --workdir /code --env PYTHONDONTWRITEBYTECODE=1 \
             public.ecr.aws/docker/library/python:3.13-slim sh -c '
-              pip install --quiet --root-user-action=ignore -r apps/worker/requirements.txt -r apps/intake/requirements.txt &&
+              pip install --quiet --root-user-action=ignore -r apps/worker/requirements.txt -r apps/intake/requirements.txt \
+                -r apps/web/requirements.txt -r apps/runner/requirements.txt &&
               python tests/test_apps.py'
       - name: Build the images and start each one
         run: |
-          docker build --quiet --tag shop apps/shop
-          docker build --quiet --tag worker apps/worker
+          source scripts/common.sh
+          for app in "${APPS[@]}"; do
+            try_again docker build --quiet --tag "$app" "apps/$app"
+          done
           docker run --rm --read-only shop python -c "import server, traffic"
           docker run --rm --read-only --tmpfs /tmp worker python -c "import main"
+          docker run --rm --read-only runner python -c "import runner"
+          docker run --rm --read-only web python -c "import web; assert web.pathlib.Path('static/msal-browser.min.js').stat().st_size > 100000"
       - name: Check the Kubernetes files
         env:
           VERSION: 0.8.0

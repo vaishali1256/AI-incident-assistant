@@ -140,12 +140,12 @@ rc, o, d = run(world(groups=up, quota=none), "pick-models.sh", "practice"); chec
 rc, o, d = run(world(states=["Pending", "Non-Compliant", "Compliant"]), "smoke-test.sh"); check("smoke test waits for healthy apps", rc == 0 and "healthy" in o, o)
 rc, o, d = run(world(states=["Non-Compliant"]), "smoke-test.sh", ATTEMPTS="2"); check("smoke test fails when apps stay broken", rc == 1 and "image pull failed" in o, o)
 
-rc, o, d = run(world(), "app-versions.sh"); check("versions name every app", rc == 0 and set(json.loads(o)) == {"shop", "worker"}, o)
+rc, o, d = run(world(), "app-versions.sh"); check("versions name every app", rc == 0 and set(json.loads(o)) == {"shop", "worker", "web", "runner"}, o)
 rc, o, d = run(world(image_wait=2), "wait-for-images.sh"); check("waits for images", rc == 0 and "ghcr.io/owner/repo/shop:" in o, o)
 rc, o, d = run(world(image_wait=9), "wait-for-images.sh", ATTEMPTS="2"); check("stops when an image never appears", rc == 1 and "Build images" in o, o)
 rc, o, d = run(world(), "build-images.sh"); check("existing images are not rebuilt", rc == 0 and d["docker"] == [], o)
-rc, o, d = run(world(image_wait=2), "build-images.sh"); check("missing images are built and pushed", d["docker"] == ["build", "push"] * 2, o)
-rc, o, d = run(world(), "import-images.sh"); check("every app is imported", rc == 0 and len(d["imported"]) == 3, o)
+rc, o, d = run(world(image_wait=4), "build-images.sh"); check("missing images are built and pushed", d["docker"] == ["build", "push"] * 4, o)
+rc, o, d = run(world(), "import-images.sh"); check("every app is imported", rc == 0 and len(d["imported"]) == 5, o)
 
 rc, o, d = run(world(dfail=1), "deploy-intake.sh")
 check("receiver is installed after a retry", rc == 0 and d["files"] == ["alerts.py", "function_app.py", "host.json", "requirements.txt"] and d["key_setting"] is False, o)

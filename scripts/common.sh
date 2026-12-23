@@ -8,6 +8,7 @@ STATE_KEY="session.tfstate"
 LOCATION="eastus2"
 GRANT_ROLE="Role Based Access Control Administrator"
 ALERT_APP="$PROJECT-alerts"
+WEB_APP="$PROJECT-web"
 CLUSTER_ROLE="Azure Kubernetes Service RBAC Cluster Admin"
 
 fail() {
@@ -30,7 +31,7 @@ state_account() {
   az storage account list --resource-group "$STATE_GROUP" --query "[0].name" --output tsv
 }
 
-APPS=(shop worker)
+APPS=(shop worker web runner)
 
 # The tag is Git's own fingerprint of the app's folder. The same code always
 # has the same tag, and any change gives a new one.
@@ -43,6 +44,16 @@ app_image() {
   local version
   version=$(app_version "$1") || fail "apps/$1 is not in this commit."
   echo "ghcr.io/${GITHUB_REPOSITORY,,}/$1:$version"
+}
+
+# Public registries limit how often GitHub's shared machines may download.
+try_again() {
+  local attempt
+  for attempt in 1 2 3; do
+    "$@" && return
+    ((attempt == 3)) || sleep "${RETRY_SECONDS:-30}"
+  done
+  fail "This kept failing: $*"
 }
 
 ghcr_login() {

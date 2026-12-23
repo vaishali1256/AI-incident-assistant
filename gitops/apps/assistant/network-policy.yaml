@@ -1,5 +1,6 @@
-# Nothing may call the worker. It may only look up names and reach Azure:
-# 443 for sign-in, Cosmos DB, logs, search and the model, 5671 for Service Bus.
+# No other pod may call these apps. They may only look up names and reach Azure
+# and the Kubernetes API: 443 for everything except Service Bus, which uses 5671.
+# Port-forwarding still works, because it enters through the node.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
