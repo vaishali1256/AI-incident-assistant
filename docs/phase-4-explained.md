@@ -6,7 +6,7 @@ Phase 4 lets the assistant explain an incident. It adds about $0.10 an hour to a
 
 1. The worker records the incident, as in phase 3.
 2. It collects evidence from Log Analytics: logs, Kubernetes events and the state of the pods, from 15 minutes before the alert to 5 minutes after. Similar log lines are merged and counted, and each line gets a number.
-3. It searches the runbooks for passages that fit the evidence.
+3. It searches the runbooks and takes the ten that fit the evidence best.
 4. It asks the AI model for the cause, the evidence and passage that support it, and one action.
 5. It checks the answer in code, and stores it with the incident.
 
@@ -59,7 +59,9 @@ It should name `wrong-secret`. If a diagnosis looks odd, `python main.py explain
 
 **What are the limits of that score?** Twenty is a small number, and the same person wrote the runbooks and the incidents. It catches a change that makes things worse, but it does not show how well the assistant would do in a real company. Real incidents should replace these over time.
 
-**Why search the runbooks instead of sending all of them?** Ten would fit in one request, but a company has hundreds. Searching keeps the request small, and shows which passage the answer came from.
+**Why search the runbooks instead of sending all of them?** A company has hundreds, and they would not fit. Here the limit is ten, so all ten are sent, ordered by how well they match.
+
+**Have you had a problem with the search?** Yes, in the first live test. The model named the right cause twice, but the search had not returned that runbook, so the citation check refused both answers. A test with four runbooks scored 16 of 20 causes, and with ten it scored 20 of 20. The lesson is to measure the search separately from the model. With hundreds of runbooks, I would score how often the right one is in the top ten.
 
 **What if the model is down or its quota is used up?** The alert returns to the queue and is tried again with growing waits. The incident is already recorded, so a person can see it without a diagnosis.
 
