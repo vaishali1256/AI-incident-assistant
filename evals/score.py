@@ -37,6 +37,7 @@ def score(incident, search, ask):
     lines = [{"text": text} for text in incident["evidence"]]
     result = diagnosis.diagnose(TITLE, lines, set(incident["deployments"]), search, watched_ask)
     return {"id": incident["id"], "expected": incident["expected"], "found": result["cause"],
+            "refused": result.get("refused", []),
             "correct": result["cause"] == incident["expected"], "invented": invented,
             "action": result["action"]["type"], "right_action": result["action"]["type"] in incident["actions"]}
 
@@ -56,6 +57,9 @@ def report(results):
     lines += [f"| {r['id']} | {r['expected']} | {r['found']} | {mark(r['correct'])} | {r['action']} | "
               f"{mark(r['right_action'])} |"
               for r in results]
+    reasons = [f"- {r['id']}: {reason}" for r in results for reason in r["refused"]]
+    if reasons:
+        lines += ["", "Answers that were refused:", "", *reasons]
     return passed, "\n".join(lines)
 
 

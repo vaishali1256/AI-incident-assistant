@@ -44,6 +44,12 @@ KubePodInventory
 """
 
 
+# How many runbooks the model may choose from, best matches first. A lower limit
+# is cheaper, but with four, the right runbook was missing in 4 of 20 recorded
+# incidents. Today this covers every runbook.
+MAX_RUNBOOKS = 10
+
+
 class Evidence:
     """Reads what the cluster did around the time of an alert."""
 
@@ -86,16 +92,17 @@ class Assistant:
         """Finds runbooks by meaning and by exact words, and returns them whole.
 
         A single passage can match on its signs alone. The model also needs
-        the fix from the same runbook to propose the right action.
+        the fix from the same runbook to propose the right action. If the right
+        runbook is missing, the model cannot cite it and its answer is refused.
         """
         vector = self.ai.embeddings.create(model="embeddings", input=text).data[0].embedding
         found = self.runbooks.search(
-            search_text=text[:1000], top=10, select=["cause"],
-            vector_queries=[VectorizedQuery(vector=vector, k_nearest_neighbors=10, fields="vector")])
-        causes = list(dict.fromkeys(item["cause"] for item in found))[:4]
+            search_text=text[:1000], top=100, select=["cause"],
+            vector_queries=[VectorizedQuery(vector=vector, k_nearest_neighbors=100, fields="vector")])
+        causes = list(dict.fromkeys(item["cause"] for item in found))[:MAX_RUNBOOKS]
         wanted = " or ".join(f"cause eq '{cause}'" for cause in causes)
         passages = self.runbooks.search(
-            search_text="*", filter=wanted, top=20, select=["id", "cause", "title", "content"])
+            search_text="*", filter=wanted, top=100, select=["id", "cause", "title", "content"])
         return sorted(({key: item[key] for key in ("id", "cause", "title", "content")} for item in passages),
                       key=lambda item: (causes.index(item["cause"]), item["id"]))
 

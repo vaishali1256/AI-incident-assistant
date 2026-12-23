@@ -77,14 +77,17 @@
       "restart_deployment"
     ],
     "evidence": [
-      "log shop x300: {\"event\": \"order_failed\", \"level\": \"error\", \"order\": \"1f0c\", \"reason\": \"payment service answered 401: invalid api key\", \"key_name\": \"payment-api-key\"}",
-      "log shop x640: {\"event\": \"order_placed\", \"level\": \"info\", \"order\": \"1f0c\"}",
-      "log traffic x9: {\"event\": \"traffic\", \"accepted\": 60, \"refused\": 0}",
-      "log traffic x3: {\"event\": \"traffic\", \"accepted\": 0, \"refused\": 60}",
-      "log shop x2: {\"event\": \"shop_started\", \"level\": \"info\"}",
-      "event Pod Unhealthy: Readiness probe failed: connection refused",
-      "pod shop-6c9f7d5b8-x2kqp of shop-6c9f7d5b8: status Running, created 2026-01-10 08:00, restarts 0, reason , last state ",
-      "pod shop-6c9f7d5b8-m4tzn of shop-6c9f7d5b8: status Running, created 2026-01-10 08:00, restarts 0, reason , last state "
+      "log shop x192: {\"event\":\"order_failed\",\"level\":\"error\",\"order\":\"386a70fb-9b3f-4c03-be65-b00c055e1b6f\",\"reason\":\"payment service answered 401: invalid api key\",\"key_name\":\"payment-api-key\"}",
+      "log traffic x12: {\"event\":\"traffic\",\"accepted\":60,\"refused\":0}",
+      "log shop x553: {\"event\":\"order_placed\",\"level\":\"info\",\"order\":\"e86c009f-4df2-493e-a668-a72f483eb69a\"}",
+      "log shop x2: {\"event\":\"shop_started\",\"level\":\"info\"}",
+      "event Pod Unhealthy: Readiness probe failed: Get \"http://192.168.2.153:8080/healthz\": dial tcp 192.168.2.153:8080: connect: connection refused",
+      "event Pod Failed: Failed to pull image \"registry.example/shop:04d06f5\": rpc error: code = NotFound desc = failed to pull and unpack image",
+      "event Pod Failed: Error: ErrImagePull",
+      "event Pod Failed: Error: ImagePullBackOff",
+      "pod shop-6467c74bbb-8cgth of shop-6467c74bbb: status Running, created 2026-12-23 20:44, restarts 0, reason , last state {}",
+      "pod traffic-784647f8db-rnrjq of traffic-784647f8db: status Running, created 2026-12-23 20:44, restarts 0, reason , last state {}",
+      "pod shop-6467c74bbb-5xb7g of shop-6467c74bbb: status Running, created 2026-12-23 20:44, restarts 0, reason , last state {}"
     ],
     "deployments": [
       "shop",
