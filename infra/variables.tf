@@ -65,3 +65,15 @@ variable "alert_app_object_id" {
   type        = string
   default     = "00000000-0000-0000-0000-000000000000"
 }
+
+variable "ai_models" {
+  description = "Models to deploy. Session up picks ones this subscription may use."
+  type = object({
+    diagnosis  = object({ name = string, version = string, capacity = number })
+    embeddings = object({ name = string, version = string, capacity = number })
+  })
+  default = {
+    diagnosis  = { name = "gpt-5.4-mini", version = "2026-03-17", capacity = 50 }
+    embeddings = { name = "text-embedding-3-small", version = "1", capacity = 50 }
+  }
+}

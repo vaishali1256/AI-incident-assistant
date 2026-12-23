@@ -44,7 +44,7 @@ jobs:
           docker build --quiet --tag shop apps/shop
           docker build --quiet --tag worker apps/worker
           docker run --rm --read-only shop python -c "import server, traffic"
-          docker run --rm --read-only worker python -c "import main"
+          docker run --rm --read-only --tmpfs /tmp worker python -c "import main"
       - name: Check the Kubernetes files
         env:
           VERSION: 0.8.0

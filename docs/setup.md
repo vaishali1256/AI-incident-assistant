@@ -41,7 +41,7 @@ Phase 1 is done when this passes twice:
 
 ## After an update that needs more access
 
-Some phases need more access, so run the setup script once more after merging them. Phase 2 lets GitHub give the cluster its own roles. Phase 3 lets Azure Monitor sign in to the alert receiver. End any running session first. In Cloud Shell:
+Some phases need more access, so run the setup script once more after merging them. Phase 2 lets GitHub give the cluster its own roles. Phase 3 lets Azure Monitor sign in to the alert receiver. Phase 4 lets GitHub load the runbooks into the search. End any running session first. In Cloud Shell:
 
 ```bash
 cd incident-assistant && git pull
@@ -58,6 +58,7 @@ It keeps what already exists and adds what is missing.
 | "Still there" names a group you do not recognise | Look at it in the portal. The scripts never delete a group without this project's tag |
 | Sign-in fails with "no matching federated identity" | Run `bootstrap.sh` again. This can happen after the repository is renamed |
 | Session up says no machine size works | The log lists the regions that would work. Change the region in `infra/envs`, or ask for a higher limit in the Azure portal under **Quotas**, then **Compute** |
+| Session up says there is no usable AI quota | The log lists the models that have quota. Ask for more in the Azure portal under **Foundry**, then **Quota** |
 | Session up waits for an image | Open **Actions**, then **Build images**, and check that it passed for the newest commit |
 | Hourly checks have stopped | GitHub pauses scheduled workflows in public repositories after 60 days without activity. Turn it on again under **Actions** |
 

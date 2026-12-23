@@ -2,7 +2,7 @@
 
 An Azure alert fires. The assistant gathers the logs, finds the matching runbook, explains the likely cause and proposes a fix. A person approves it before anything changes.
 
-**Status:** phase 3 of 9. When the demo shop starts failing, Azure Monitor notices and one incident is recorded for it. The AI diagnosis comes next.
+**Status:** phase 4 of 9. When the demo shop starts failing, Azure Monitor notices, one incident is recorded, and the assistant explains the likely cause with the log lines and runbook passage it used. Approving a fix comes next.
 
 ```mermaid
 flowchart LR
@@ -12,6 +12,9 @@ flowchart LR
   intake --> queue[Service Bus queue]
   queue --> worker[Worker on AKS]
   worker --> db[(Cosmos DB)]
+  logs -->|evidence| worker
+  runbooks[Runbooks in AI Search] --> worker
+  worker <-->|proposal| model[AI model in Foundry]
 ```
 
 ## How it runs
@@ -23,6 +26,7 @@ Nothing stays in Azure between sessions.
 | **Session up** | Creates a practice (one region) or demo (two regions, needs approval) session |
 | **Session down** | Destroys the session and fails if the subscription is not empty |
 | **Expiry check** | Started by Session up. Waits until the session expires, then destroys it. Also runs hourly as a second chance |
+| **Score the AI** | Runs 20 recorded incidents through the real model during a session. Fails below 16 correct causes, or if any evidence is invented |
 | **Build images** | Publishes the app images when their code changes on `main` |
 | **Checks** | Tests the Terraform, scripts and workflows on each pull request, without signing in to Azure |
 
@@ -45,6 +49,7 @@ az aks list --query "[].{name:name, group:resourceGroup}" --output table
 az aks get-credentials --name NAME --resource-group GROUP
 kubectl get pods --namespace shop --output wide
 kubectl exec deploy/worker --namespace assistant -- python main.py list
+kubectl exec deploy/worker --namespace assistant -- python main.py show ID
 ```
 
 If kubectl asks you to sign in, run `kubelogin convert-kubeconfig -l azurecli` once.
@@ -52,10 +57,12 @@ If kubectl asks you to sign in, run `kubelogin convert-kubeconfig -l azurecli` o
 ## Layout
 
 ```
-.github/workflows/  the five workflows
+.github/workflows/  the six workflows
 apps/               the demo shop, the alert receiver and the worker
 scripts/            setup, session and cleanup scripts
 infra/              Terraform modules, with settings for each size in infra/envs
+runbooks/           what the assistant knows about each kind of failure
+evals/              20 recorded incidents, and the script that scores the assistant
 gitops/             Kubernetes files that Flux installs in the cluster
 tests/              tests for the scripts and apps, using a fake Azure
 docs/               setup guide and explanations

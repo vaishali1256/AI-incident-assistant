@@ -41,6 +41,10 @@ spec:
               value: ${servicebus_queue}
             - name: COSMOS_ENDPOINT
               value: ${cosmos_endpoint}
+            - name: OPENAI_ENDPOINT
+              value: ${openai_endpoint}
+            - name: SEARCH_ENDPOINT
+              value: ${search_endpoint}
           # The worker writes this file once it has reached the database and
           # the queue, and then on every pass of its loop.
           readinessProbe:
@@ -49,16 +53,16 @@ spec:
             periodSeconds: 10
           livenessProbe:
             exec:
-              command: [sh, -c, 'test -n "$(find /tmp/heartbeat -mmin -5)"']
+              command: [sh, -c, 'test -n "$(find /tmp/heartbeat -mmin -10)"']
             initialDelaySeconds: 120
             periodSeconds: 60
             timeoutSeconds: 5
           resources:
             requests:
               cpu: 50m
-              memory: 96Mi
+              memory: 160Mi
             limits:
-              memory: 256Mi
+              memory: 384Mi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

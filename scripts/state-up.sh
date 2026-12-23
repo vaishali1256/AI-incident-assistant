@@ -15,8 +15,11 @@ tags=("project=$PROJECT" "size=$size")
 if state_exists; then
   current=$(state_tag size)
   [[ "$current" == "$size" ]] || fail "A $current session is already running. Run session down first."
-  kept=$(state_tag node-size)
-  [[ "$kept" != Standard_* ]] || tags+=("node-size=$kept")
+  # A running session keeps the machine size and the models it started with.
+  for tag in node-size ai-diagnosis ai-embeddings; do
+    kept=$(state_tag "$tag")
+    [[ -z "$kept" || "$kept" == "None" ]] || tags+=("$tag=$kept")
+  done
 fi
 
 expires=$(date -u -d "+${hours} hours" +%Y-%m-%dT%H:%M:%SZ)

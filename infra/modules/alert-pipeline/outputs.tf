@@ -14,8 +14,9 @@ output "function_app" {
 output "worker_identity" {
   description = "Identity the worker pods use."
   value = {
-    id        = azurerm_user_assigned_identity.worker.id
-    client_id = azurerm_user_assigned_identity.worker.client_id
+    id           = azurerm_user_assigned_identity.worker.id
+    client_id    = azurerm_user_assigned_identity.worker.client_id
+    principal_id = azurerm_user_assigned_identity.worker.principal_id
   }
 }
 

@@ -9,9 +9,10 @@ here="$(dirname "$0")"
 source "$here/common.sh"
 
 subscription=$(az account show --query id --output tsv)
+newest_role="7ca78c08-252a-4471-8644-bb5ff32d4ba0" # Search Service Contributor, added in phase 4.
 granted=$(az role assignment list --scope "/subscriptions/$subscription" --role "$GRANT_ROLE" \
-  --fill-principal-name false --query "length(@)" --output tsv)
-((granted > 0)) || fail "GitHub cannot assign roles yet. Run scripts/bootstrap.sh again in Cloud Shell."
+  --fill-principal-name false --query "[?contains(condition || '', '$newest_role')] | length(@)" --output tsv)
+((granted > 0)) || fail "GitHub cannot assign every role this version needs. Run Session down, then scripts/bootstrap.sh again in Cloud Shell."
 
 plan=$(terraform -chdir="$here/../infra" show -json session.tfplan)
 location=$(jq -r 'first(.resource_changes[]

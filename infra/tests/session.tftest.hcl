@@ -3,6 +3,7 @@ mock_provider "azurerm" {
   mock_data "azurerm_client_config" {
     defaults = {
       tenant_id = "00000000-0000-0000-0000-000000000001"
+      object_id = "00000000-0000-0000-0000-000000000002"
     }
   }
 }
@@ -66,5 +67,28 @@ run "one_problem_sends_one_alert" {
   assert {
     condition     = azurerm_monitor_scheduled_query_rules_alert_v2.orders_failing["eastus2"].auto_mitigation_enabled
     error_message = "Without auto-mitigation the rule fires again every minute."
+  }
+}
+
+run "ai_services_refuse_keys" {
+  command = plan
+  module {
+    source = "./modules/ai"
+  }
+  variables {
+    name                  = "eastus2-abc123"
+    location              = "eastus2"
+    resource_group_name   = "rg"
+    worker_principal_id   = "00000000-0000-0000-0000-000000000003"
+    pipeline_principal_id = "00000000-0000-0000-0000-000000000002"
+    tags                  = {}
+    models = {
+      diagnosis  = { name = "a", version = "1", capacity = 10 }
+      embeddings = { name = "b", version = "1", capacity = 10 }
+    }
+  }
+  assert {
+    condition     = !azurerm_cognitive_account.main.local_auth_enabled && !azurerm_search_service.main.local_authentication_enabled
+    error_message = "The model and the search must only accept identities."
   }
 }

@@ -103,7 +103,7 @@ done
 role_ids=""
 for role in "AcrPull" "Managed Identity Operator" "Network Contributor" "Key Vault Secrets User" \
   "Azure Service Bus Data Sender" "Azure Service Bus Data Receiver" \
-  "Search Index Data Contributor" "Search Index Data Reader" \
+  "Search Service Contributor" "Search Index Data Contributor" "Search Index Data Reader" \
   "Cognitive Services OpenAI User" "Log Analytics Reader" "Storage Blob Data Contributor" "Storage Blob Data Owner"; do
   id=$(az role definition list --name "$role" --query "[0].name" --output tsv)
   [[ -n "$id" ]] || fail "Azure has no role called $role."

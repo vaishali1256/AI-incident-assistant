@@ -94,6 +94,6 @@ module "aks" {
   apps = {
     hello     = {}
     shop      = { version = var.app_versions.shop }
-    assistant = merge(module.alert_pipeline.worker_settings, { version = var.app_versions.worker })
+    assistant = merge(module.alert_pipeline.worker_settings, module.ai.endpoints, { version = var.app_versions.worker })
   }
 }

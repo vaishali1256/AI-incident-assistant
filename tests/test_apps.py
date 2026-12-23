@@ -14,15 +14,19 @@ from http.server import ThreadingHTTPServer
 from unittest import mock
 
 APPS = pathlib.Path(__file__).resolve().parent.parent / "apps"
-for app in ("shop", "worker", "intake"):
-    sys.path.insert(0, str(APPS / app))
+for folder in (APPS / "shop", APPS / "worker", APPS / "intake", APPS.parent / "scripts", APPS.parent / "evals"):
+    sys.path.insert(0, str(folder))
 os.environ["HEARTBEAT_FILE"] = os.path.join(tempfile.mkdtemp(), "heartbeat")
 
 import alerts
 import azure.functions as func
 import function_app
+import azure_ai
+import diagnosis
 import incidents
+import load_runbooks
 import main as worker
+import score
 import server
 from azure.servicebus.exceptions import ServiceBusError
 
@@ -54,6 +58,12 @@ class MemoryStore:
 
     def resolve(self, incident_id, resolved_at):
         self.items[incident_id].update(status="resolved", resolvedAt=resolved_at)
+
+    def get(self, incident_id):
+        return self.items[incident_id]
+
+    def set_diagnosis(self, incident_id, result):
+        self.items[incident_id]["diagnosis"] = result
 
 
 class IncidentRules(unittest.TestCase):
@@ -98,10 +108,10 @@ class FakeMessage:
 
 
 class WorkerSettlesMessages(unittest.TestCase):
-    def settle(self, body, store):
+    def settle(self, body, store, diagnoser=lambda incident: diagnosis.unknown("test")):
         receiver = mock.Mock()
         with mock.patch.object(worker.stopping, "wait") as wait, mock.patch.object(worker, "log"):
-            worker.process(receiver, FakeMessage(body), store)
+            worker.process(receiver, FakeMessage(body), store, diagnoser)
         return [call[0] for call in receiver.method_calls], wait
 
     def test_good_alert_is_completed(self):
@@ -110,12 +120,114 @@ class WorkerSettlesMessages(unittest.TestCase):
     def test_bad_alert_goes_to_the_dead_letter_queue(self):
         self.assertEqual(self.settle("{}", MemoryStore())[0], ["dead_letter_message"])
 
+    def test_diagnosis_resumes_after_a_failure_and_runs_once(self):
+        store, broken = MemoryStore(), mock.Mock(side_effect=ConnectionError("model is down"))
+        self.assertEqual(self.settle(alert(), store, broken)[0], ["abandon_message"])
+        working = mock.Mock(return_value=diagnosis.unknown("test"))
+        for _ in range(2):
+            self.assertEqual(self.settle(alert(), store, working)[0], ["complete_message"])
+        working.assert_called_once()
+        self.assertIn("cause", store.items[GUID.lower()]["diagnosis"])
+
     def test_outage_waits_and_returns_the_alert(self):
         store = mock.Mock()
         store.create.side_effect = ConnectionError("database is down")
         calls, wait = self.settle(alert(), store)
         self.assertEqual(calls, ["abandon_message"])
         wait.assert_called_once_with(5)
+
+
+PASSAGES = load_runbooks.passages()
+
+
+def answer(cause="memory-leak", evidence=("E1",), passage="memory-leak-fix", action="none", deployment="", replicas=0):
+    return {"summary": "s", "cause": cause, "evidence": list(evidence), "passage": passage, "confidence": "high",
+            "action": {"type": action, "deployment": deployment, "replicas": replicas}, "advice": "a"}
+
+
+class Diagnosis(unittest.TestCase):
+    def diagnose(self, *answers, lines=({"text": "OOMKilled"},)):
+        self.ask = mock.Mock(side_effect=answers)
+        return diagnosis.diagnose("title", list(lines), {"shop"}, lambda text: PASSAGES, self.ask)
+
+    def test_supported_answer_is_kept(self):
+        found = self.diagnose(answer(action="restart_deployment", deployment="shop"))
+        self.assertEqual((found["cause"], found["action"]["type"]), ("memory-leak", "restart_deployment"))
+        self.assertEqual(found["evidence"], [{"id": "E1", "text": "OOMKilled"}])
+        self.assertIn("Restarting", found["passage"]["content"])
+
+    def test_unsupported_answers_never_reach_a_person(self):
+        for bad in (answer(evidence=["E9"]), answer(evidence=[]), answer(passage="made-up"), answer(cause="aliens"),
+                    answer(passage="dns-failure-fix"), {}, []):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.diagnose(bad, bad)["cause"], "unknown")
+                self.assertEqual(self.ask.call_count, 2)
+
+    def test_a_corrected_answer_is_accepted(self):
+        self.assertEqual(self.diagnose(answer(evidence=["E9"]), answer())["cause"], "memory-leak")
+        self.assertIn("E9", self.ask.call_args.args[0])
+
+    def test_forbidden_actions_are_dropped(self):
+        for kind, deployment, replicas in (("delete_namespace", "shop", 0), ("restart_deployment", "other", 0),
+                                           ("scale_deployment", "shop", 500), ("scale_deployment", "shop", 0)):
+            found = self.diagnose(answer(action=kind, deployment=deployment, replicas=replicas))
+            self.assertEqual((found["cause"], found["action"]["type"]), ("memory-leak", "none"))
+
+    def test_no_evidence_or_a_safety_refusal_means_unknown(self):
+        self.assertEqual(self.diagnose(lines=())["cause"], "unknown")
+        self.ask.assert_not_called()
+        self.assertEqual(self.diagnose(None)["cause"], "unknown")
+
+    def test_description_is_readable(self):
+        found = self.diagnose(answer(action="scale_deployment", deployment="shop", replicas=4))
+        text = worker.describe({"title": "t", "status": "open", "diagnosis": found})
+        self.assertIn("scale_deployment shop to 4", text)
+        self.assertIn("E1", text)
+        self.assertIn("Not diagnosed yet", worker.describe({"title": "t", "status": "open"}))
+
+
+class Runbooks(unittest.TestCase):
+    def test_every_cause_has_a_complete_runbook(self):
+        self.assertEqual({item["cause"] for item in PASSAGES}, set(diagnosis.CAUSES))
+        self.assertEqual({item["id"] for item in PASSAGES},
+                         {f"{cause}-{part}" for cause in diagnosis.CAUSES for part in ("signs", "cause", "fix")})
+
+
+class Evidence(unittest.TestCase):
+    def test_deployments_come_from_the_pods(self):
+        reader = azure_ai.Evidence.__new__(azure_ai.Evidence)
+        rows = [[], [], [{"Last": "2026-01-01 00:00:00+00:00", "Text": "pod", "Controller": "shop-6c9f7d5b8"}]]
+        with mock.patch.object(reader, "rows", side_effect=rows) as query:
+            lines, deployments = reader.collect("w", "shop", "2026-12-23T03:34:35.2846986Z")
+        self.assertEqual((len(lines), deployments), (1, {"shop"}))
+        for call in query.call_args_list:
+            self.assertIn('"shop"', call.args[1])
+        with self.assertRaises(ValueError):
+            reader.collect("w", 'x" | union *', "2026-01-01T00:00:00Z")
+
+
+class Scoring(unittest.TestCase):
+    def test_recorded_incidents_are_usable(self):
+        recorded = score.recorded()
+        self.assertEqual(len({item["id"] for item in recorded}), 20)
+        self.assertEqual({item["expected"] for item in recorded}, {*diagnosis.CAUSES, "unknown"})
+
+    def run_score(self, reply):
+        return [score.score(item, lambda text: PASSAGES, reply(item)) for item in score.recorded()]
+
+    def test_right_answers_pass_and_wrong_ones_fail(self):
+        def right(item):
+            cause = item["expected"]
+            return lambda *_: answer(cause=cause, passage=f"{cause}-fix")
+        self.assertTrue(score.report(self.run_score(right))[0])
+        self.assertFalse(score.report(self.run_score(lambda item: lambda *_: answer()))[0])
+
+    def test_one_invented_citation_fails(self):
+        def reply(item):
+            cause = item["expected"]
+            cited = ["E99"] if item["id"] == "certificate" else ["E1"]
+            return lambda *_: answer(cause=cause, passage=f"{cause}-fix", evidence=cited)
+        self.assertFalse(score.report(self.run_score(reply))[0])
 
 
 def principal(app=MONITOR, role=alerts.ROLE, app_claim="azp"):
@@ -182,6 +294,9 @@ class Shop(unittest.TestCase):
             fault.write_text("errors\n")
             self.assertEqual(call("/orders", b"{}"), 503)
             self.assertEqual(log.call_args.args[0], "order_failed")
+            for mode in server.FAULTS:
+                fault.write_text(mode)
+                self.assertEqual(call("/orders", b"{}"), 503)
             self.assertEqual(call("/healthz"), 200)
             fault.write_text("")
             self.assertEqual(call("/orders", b"{}"), 201)
