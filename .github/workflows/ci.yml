@@ -36,9 +36,10 @@ jobs:
       - name: Test the apps
         run: |
           source scripts/common.sh
-          try_again docker pull --quiet public.ecr.aws/docker/library/python:3.13-slim
+          pull() { docker pull --quiet "$BASES/python:3.13-slim" && docker tag "$BASES/python:3.13-slim" python-tests; }
+          try_again with_bases pull
           docker run --rm --volume "$PWD:/code:ro" --workdir /code --env PYTHONDONTWRITEBYTECODE=1 \
-            public.ecr.aws/docker/library/python:3.13-slim sh -c '
+            python-tests sh -c '
               pip install --quiet --root-user-action=ignore -r apps/worker/requirements.txt -r apps/intake/requirements.txt \
                 -r apps/web/requirements.txt -r apps/runner/requirements.txt &&
               python tests/test_apps.py'
@@ -46,7 +47,7 @@ jobs:
         run: |
           source scripts/common.sh
           for app in "${APPS[@]}"; do
-            try_again docker build --quiet --tag "$app" "apps/$app"
+            try_again with_bases build_image --quiet --tag "$app" "apps/$app"
           done
           docker run --rm --read-only shop python -c "import server, traffic"
           docker run --rm --read-only --tmpfs /tmp worker python -c "import main"

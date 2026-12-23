@@ -46,7 +46,7 @@ app_image() {
   echo "ghcr.io/${GITHUB_REPOSITORY,,}/$1:$version"
 }
 
-# Public registries limit how often GitHub's shared machines may download.
+# For commands that depend on services outside this repository.
 try_again() {
   local attempt
   for attempt in 1 2 3; do
@@ -54,6 +54,22 @@ try_again() {
     ((attempt == 3)) || sleep "${RETRY_SECONDS:-30}"
   done
   fail "This kept failing: $*"
+}
+
+# Runs a command with one registry after the other in the variable BASES. Both
+# hold the same official images, and GitHub's shared machines often reach the
+# download limit of one of them.
+with_bases() {
+  local BASES
+  for BASES in public.ecr.aws/docker/library mirror.gcr.io/library; do
+    "$@" && return
+    echo "This did not work with $BASES." >&2
+  done
+  return 1
+}
+
+build_image() {
+  docker build --build-arg "BASES=$BASES" "$@"
 }
 
 ghcr_login() {
