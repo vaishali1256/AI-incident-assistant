@@ -32,11 +32,13 @@ jobs:
         run: shellcheck -x scripts/*.sh
       - name: Test the scripts against a fake Azure
         run: python3 tests/test_scripts.py
+      # The container has the same Python version as the alert receiver in Azure.
       - name: Test the apps
         run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r apps/worker/requirements.txt -r apps/intake/requirements.txt
-          "$RUNNER_TEMP/venv/bin/python" tests/test_apps.py
+          docker run --rm --volume "$PWD:/code:ro" --workdir /code --env PYTHONDONTWRITEBYTECODE=1 \
+            public.ecr.aws/docker/library/python:3.13-slim sh -c '
+              pip install --quiet --root-user-action=ignore -r apps/worker/requirements.txt -r apps/intake/requirements.txt &&
+              python tests/test_apps.py'
       - name: Build the images and start each one
         run: |
           docker build --quiet --tag shop apps/shop
