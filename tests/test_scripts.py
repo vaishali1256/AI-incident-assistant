@@ -30,6 +30,24 @@ def sku(*restrictions, name="Standard_D2s_v5", family=FAMILY):
              "capabilities": [{"name": "vCPUs", "value": "2"}]}]
 
 
+def model(name, version, retires="2099-01-01T00:00:00Z", kind="AIServices"):
+    return {"kind": kind, "model": {"name": name, "version": version, "skus": [
+        {"name": "Standard", "usageName": f"OpenAI.Standard.{name}"},
+        {"name": "GlobalStandard", "usageName": f"OpenAI.GlobalStandard.{name}", "deprecationDate": retires}]}}
+
+
+MODELS = [model("gpt-5.4-mini", "2026-03-17"), model("gpt-5-mini", "2025-08-07", "2020-01-01T00:00:00Z"),
+          model("gpt-4.1-mini", "2025-04-14"), model("text-embedding-3-small", "1"),
+          model("text-embedding-3-small", "1", kind="OpenAI")]
+
+
+def quota(**limits):
+    limits = {"gpt-5.4-mini": 250, "gpt-5-mini": 500, "gpt-4.1-mini": 200, "text-embedding-3-small": 1000,
+              **{name.replace("_", "-"): value for name, value in limits.items()}}
+    return [{"name": {"value": f"OpenAI.GlobalStandard.{name}"}, "limit": limit, "currentValue": 0.0}
+            for name, limit in limits.items()]
+
+
 def session(**tags):
     return {**OURS, "size": "practice", "expires-at": "2099-01-01T00:00:00Z", **tags}
 
@@ -37,7 +55,8 @@ def session(**tags):
 def world(**changes):
     d = {"groups": {}, "acct": "", "cfail": 0, "lease": "available", "vaults": [], "granted": 1,
          "skus": sku(), "usage": usage(10, 10), "states": ["Compliant"], "flex": True, "dfail": 0,
-         "imported": [], "image_wait": 0, "docker": [], "anonymous": "401"}
+         "imported": [], "image_wait": 0, "docker": [], "anonymous": "401",
+         "models": MODELS, "quota": quota()}
     d.update(changes)
     path = pathlib.Path(tempfile.mkstemp(dir=TMP, suffix=".json")[1])
     path.write_text(json.dumps(d))
@@ -106,6 +125,17 @@ w = world(groups=up, skus={"centralus": sku() + other, "eastus": blocked + other
 rc, o, d = run(w, "pick-size.sh", "demo"); check("demo picks a size both regions allow", rc == 0 and o.splitlines()[0] == "Standard_D2as_v5", o)
 w = world(groups=up, skus={"centralus": blocked, "westus3": sku()})
 rc, o, d = run(w, "pick-size.sh", "practice"); check("pick names a region that works", rc == 1 and "westus3 allows: Standard_D2s_v5" in o, o)
+
+w = world(groups=up)
+rc, o, d = run(w, "pick-models.sh", "practice"); picked = json.loads(o)
+check("the best model is picked, up to the cap", picked["diagnosis"] == {"name": "gpt-5.4-mini", "version": "2026-03-17", "capacity": 100}, o)
+rc, o, d = run(w, "state-up.sh", "practice", "2"); check("extending keeps the models", d["groups"][STATE].get("ai-diagnosis") == "gpt-5.4-mini|2026-03-17|100", o)
+d["quota"] = []; w.write_text(json.dumps(d))
+rc, o, d = run(w, "pick-models.sh", "practice"); check("a running session keeps its models", rc == 0 and json.loads(o) == picked, o)
+none = quota(); none[0]["limit"] = 0
+rc, o, d = run(world(groups=up, quota=none), "pick-models.sh", "practice"); check("no quota and retired models are skipped", rc == 0 and json.loads(o)["diagnosis"]["name"] == "gpt-4.1-mini", o)
+none[2]["limit"] = 5
+rc, o, d = run(world(groups=up, quota=none), "pick-models.sh", "practice"); check("no usable model lists the quota", rc == 1 and "text-embedding-3-small: 0" in o and "Nothing was built" in o, o)
 
 rc, o, d = run(world(states=["Pending", "Non-Compliant", "Compliant"]), "smoke-test.sh"); check("smoke test waits for healthy apps", rc == 0 and "healthy" in o, o)
 rc, o, d = run(world(states=["Non-Compliant"]), "smoke-test.sh", ATTEMPTS="2"); check("smoke test fails when apps stay broken", rc == 1 and "image pull failed" in o, o)

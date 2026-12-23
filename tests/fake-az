@@ -62,6 +62,10 @@ elif c.startswith("account show"):
     print("sub-1")
 elif c.startswith("role assignment list"):
     print(d["granted"])
+elif c.startswith("cognitiveservices model list"):
+    print(json.dumps(d["models"]))
+elif c.startswith("cognitiveservices usage list"):
+    print(json.dumps(d["quota"]))
 elif c.startswith("vm list-skus"):
     skus = d["skus"]
     print(json.dumps(skus.get(opt("--location"), []) if isinstance(skus, dict) else skus))

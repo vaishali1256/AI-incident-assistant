@@ -1,7 +1,7 @@
 """A small shop that can be broken on purpose. Uses only the standard library.
 
-The file named by FAULT_FILE decides how it behaves. When the file holds
-"errors", every order fails. Without the file, the shop works.
+The file named by FAULT_FILE decides how it behaves. When the file holds one
+of the names in FAULTS, every order fails. Without the file, the shop works.
 """
 import json
 import os
@@ -12,6 +12,13 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 FAULT_FILE = pathlib.Path(os.environ.get("FAULT_FILE", "/etc/shop-fault/mode"))
+
+
+FAULTS = {
+    "errors": {"reason": "payment service refused the connection", "payment_url": "https://payments.invalid"},
+    "database": {"reason": "database answered 429: request rate is large", "container": "orders"},
+    "secret": {"reason": "payment service answered 401: invalid api key", "key_name": "payment-api-key"},
+}
 
 
 def log(event, **fields):
@@ -40,10 +47,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"error": "not found"})
             return
         order = str(uuid.uuid4())
-        if fault_mode() == "errors":
-            log("order_failed", level="error", order=order,
-                reason="payment service refused the connection", payment_url="https://payments.invalid")
-            self.reply(503, {"error": "payment is unavailable"})
+        fault = FAULTS.get(fault_mode())
+        if fault:
+            log("order_failed", level="error", order=order, **fault)
+            self.reply(503, {"error": "the order could not be placed"})
             return
         log("order_placed", level="info", order=order)
         self.reply(201, {"order": order})

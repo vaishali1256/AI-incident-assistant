@@ -20,9 +20,9 @@ resource "azurerm_servicebus_queue" "alerts" {
   requires_duplicate_detection            = true
   duplicate_detection_history_time_window = "PT10M"
 
-  # The worker waits up to a minute before giving a message back, so the lock
-  # must be longer. After ten tries the message is set aside, not lost.
-  lock_duration                        = "PT2M"
+  # A diagnosis can take minutes when the model is busy, so the lock is as long
+  # as Azure allows. After ten tries the message is set aside, not lost.
+  lock_duration                        = "PT5M"
   max_delivery_count                   = 10
   dead_lettering_on_message_expiration = true
   default_message_ttl                  = "P1D"

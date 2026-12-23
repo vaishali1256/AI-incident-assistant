@@ -65,6 +65,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "orders_failing" {
       region    = each.key
       cluster   = module.aks[each.key].name
       namespace = "shop"
+      workspace = azurerm_log_analytics_workspace.main[each.key].workspace_id
     }
   }
 }

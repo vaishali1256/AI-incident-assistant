@@ -2,6 +2,6 @@ FROM public.ecr.aws/docker/library/python:3.14-slim@sha256:f184ac0582d6fbb935f73
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
-COPY incidents.py main.py ./
+COPY *.py ./
 USER 10001
 CMD ["python", "main.py"]

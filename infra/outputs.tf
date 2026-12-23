@@ -28,3 +28,8 @@ output "intake" {
     resource_group = azurerm_resource_group.main[var.regions[0]].name
   })
 }
+
+output "ai" {
+  description = "Addresses of the model and the runbook search."
+  value       = module.ai.endpoints
+}
