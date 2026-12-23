@@ -63,6 +63,11 @@ variable "gitops_repository" {
   type        = string
 }
 
+variable "apps" {
+  description = "Folders in gitops/apps to install, with the values to fill into each."
+  type        = map(map(string))
+}
+
 variable "tags" {
   description = "Tags for every resource."
   type        = map(string)

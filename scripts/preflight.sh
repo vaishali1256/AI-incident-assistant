@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Reads the saved plan and checks that Azure will allow it, so a session does
-# not fail halfway through. Checks the role from bootstrap.sh, that the machine
-# size is offered in every zone, and that enough virtual CPUs are left.
+# not fail halfway through. Checks the role from bootstrap.sh, that Functions is
+# offered in the region, that the machine size is offered in every zone, and that
+# enough virtual CPUs are left.
 set -euo pipefail
 here="$(dirname "$0")"
 # shellcheck source=scripts/common.sh
@@ -13,6 +14,15 @@ granted=$(az role assignment list --scope "/subscriptions/$subscription" --role 
 ((granted > 0)) || fail "GitHub cannot assign roles yet. Run scripts/bootstrap.sh again in Cloud Shell."
 
 plan=$(terraform -chdir="$here/../infra" show -json session.tfplan)
+location=$(jq -r 'first(.resource_changes[]
+  | select(.type == "azurerm_function_app_flex_consumption" and (.change.actions | index("create")))
+  | .change.after.location) // ""' <<<"$plan")
+if [[ -n "$location" ]]; then
+  offered=$(az functionapp list-flexconsumption-locations --query "[].name" --output tsv)
+  tr -d ' ' <<<"${offered,,}" | grep -qx "$location" ||
+    fail "Azure Functions Flex Consumption is not offered in $location. Nothing was built. Run Session down."
+fi
+
 clusters=$(jq -r '.resource_changes[]
   | select(.type == "azurerm_kubernetes_cluster" and (.change.actions | index("create")))
   | .change.after | [.location, .default_node_pool[0].vm_size, .default_node_pool[0].node_count,

@@ -32,6 +32,19 @@ jobs:
         run: shellcheck -x scripts/*.sh
       - name: Test the scripts against a fake Azure
         run: python3 tests/test_scripts.py
+      # The container has the same Python version as the alert receiver in Azure.
+      - name: Test the apps
+        run: |
+          docker run --rm --volume "$PWD:/code:ro" --workdir /code --env PYTHONDONTWRITEBYTECODE=1 \
+            public.ecr.aws/docker/library/python:3.13-slim sh -c '
+              pip install --quiet --root-user-action=ignore -r apps/worker/requirements.txt -r apps/intake/requirements.txt &&
+              python tests/test_apps.py'
+      - name: Build the images and start each one
+        run: |
+          docker build --quiet --tag shop apps/shop
+          docker build --quiet --tag worker apps/worker
+          docker run --rm --read-only shop python -c "import server, traffic"
+          docker run --rm --read-only worker python -c "import main"
       - name: Check the Kubernetes files
         env:
           VERSION: 0.8.0

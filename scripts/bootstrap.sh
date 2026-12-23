@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup. Creates nothing that costs money: a sign-in identity, its
+# One-time setup. Creates nothing that costs money: sign-in identities, their
 # roles, a budget alert, and the GitHub settings that use them.
 # Safe to run again.
 # Usage: bootstrap.sh <owner/repository> <email for budget alerts> [monthly budget in USD]
@@ -12,6 +12,17 @@ email="${2:?Give an email address for budget alerts}"
 budget="${3:-100}"
 [[ "$budget" =~ ^[0-9]+$ ]] || fail "The budget must be a whole number."
 app_name="$PROJECT-github"
+
+# Runs a command again if it fails, because new identities take a moment to
+# appear everywhere in Azure.
+retry() {
+  local attempt
+  for attempt in 1 2 3 4 5 6; do
+    "$@" && return
+    ((attempt == 6)) || sleep "${RETRY_SECONDS:-15}"
+  done
+  fail "This kept failing: $*"
+}
 
 for tool in az gh jq; do
   command -v "$tool" >/dev/null || fail "$tool is not installed. Azure Cloud Shell has it."
@@ -33,7 +44,7 @@ fi
 read -r -p "Set up this subscription for $repo? Type yes: " answer
 [[ "$answer" == "yes" ]] || fail "Stopped. Nothing was changed."
 
-echo "1/5 Turning on the Azure services the project uses"
+echo "1/6 Turning on the Azure services the project uses"
 for provider in Microsoft.Storage Microsoft.OperationalInsights Microsoft.Insights \
   Microsoft.Network Microsoft.Compute Microsoft.ContainerService Microsoft.ContainerRegistry \
   Microsoft.KeyVault Microsoft.ManagedIdentity Microsoft.ServiceBus Microsoft.DocumentDB \
@@ -45,7 +56,7 @@ for provider in Microsoft.Storage Microsoft.OperationalInsights Microsoft.KeyVau
   az provider register --namespace "$provider" --wait --output none
 done
 
-echo "2/5 Creating the sign-in identity"
+echo "2/6 Creating the sign-in identity"
 client=$(az ad app list --display-name "$app_name" --query "[0].appId" --output tsv)
 if [[ -z "$client" ]]; then
   client=$(az ad app create --display-name "$app_name" --sign-in-audience AzureADMyOrg --query appId --output tsv)
@@ -79,18 +90,11 @@ elif [[ "$existing" != "$subject" ]]; then
     --federated-credential-id github-azure-environment --parameters "$credential" --output none
 fi
 
-echo "3/5 Giving it access to this subscription only"
+echo "3/6 Giving it access to this subscription only"
 for role in "Contributor" "Storage Blob Data Contributor"; do
-  # A new identity can take a moment to appear, so try a few times.
-  for attempt in 1 2 3 4 5 6; do
-    if az role assignment create --assignee-object-id "$principal" \
-      --assignee-principal-type ServicePrincipal --role "$role" \
-      --scope "/subscriptions/$subscription" --output none; then
-      break
-    fi
-    ((attempt < 6)) || fail "Could not assign the role $role."
-    sleep "${RETRY_SECONDS:-15}"
-  done
+  retry az role assignment create --assignee-object-id "$principal" \
+    --assignee-principal-type ServicePrincipal --role "$role" \
+    --scope "/subscriptions/$subscription" --output none
 done
 
 # Terraform must give the cluster its own roles, such as pulling images. This
@@ -100,7 +104,7 @@ role_ids=""
 for role in "AcrPull" "Managed Identity Operator" "Network Contributor" "Key Vault Secrets User" \
   "Azure Service Bus Data Sender" "Azure Service Bus Data Receiver" \
   "Search Index Data Contributor" "Search Index Data Reader" \
-  "Cognitive Services OpenAI User" "Log Analytics Reader" "Storage Blob Data Contributor"; do
+  "Cognitive Services OpenAI User" "Log Analytics Reader" "Storage Blob Data Contributor" "Storage Blob Data Owner"; do
   id=$(az role definition list --name "$role" --query "[0].name" --output tsv)
   [[ -n "$id" ]] || fail "Azure has no role called $role."
   role_ids+="${role_ids:+, }$id"
@@ -126,7 +130,52 @@ me=$(az ad signed-in-user show --query id --output tsv)
 az role assignment create --assignee-object-id "$me" --assignee-principal-type User \
   --role "$CLUSTER_ROLE" --scope "/subscriptions/$subscription" --output none
 
-echo "4/5 Setting the budget alert at \$$budget a month"
+echo "4/6 Letting Azure Monitor sign in to the alert receiver"
+# This registration stands for the function that receives alerts. It has no
+# password. Azure Monitor asks Entra ID for a token to it, and the function
+# accepts only that token.
+graph="https://graph.microsoft.com/v1.0"
+azure_monitor="461e8683-5575-4561-ac7f-899cc907d62a" # Microsoft's "AzNS AAD Webhook"; the same in every tenant.
+alert_role="6f2b1c0e-3d57-4a86-9e0b-2c8a51d4f7a3"    # Only has to be unique within this registration.
+
+alert_client=$(az ad app list --display-name "$ALERT_APP" --query "[0].appId" --output tsv)
+if [[ -z "$alert_client" ]]; then
+  alert_client=$(az ad app create --display-name "$ALERT_APP" --sign-in-audience AzureADMyOrg --query appId --output tsv)
+fi
+alert_object=$(retry az ad app show --id "$alert_client" --query id --output tsv)
+alert_settings=$(jq -n --arg uri "api://$alert_client" --arg role "$alert_role" '{
+  identifierUris: [$uri],
+  api: {requestedAccessTokenVersion: 2},
+  appRoles: [{
+    id: $role, value: "ActionGroupsSecureWebhook", displayName: "ActionGroupsSecureWebhook",
+    description: "Lets Azure Monitor action groups send alerts", isEnabled: true, allowedMemberTypes: ["Application"]
+  }]
+}')
+retry az rest --method patch --url "$graph/applications/$alert_object" --body "$alert_settings" --output none
+
+# Prints the service principal of an application, and creates it if needed.
+service_principal() {
+  local found
+  found=$(az ad sp list --filter "appId eq '$1'" --query "[0].id" --output tsv)
+  [[ -n "$found" ]] || found=$(retry az ad sp create --id "$1" --query id --output tsv) || return 1
+  echo "$found"
+}
+alert_principal=$(service_principal "$alert_client")
+monitor_principal=$(service_principal "$azure_monitor")
+
+assigned=$(az rest --method get --url "$graph/servicePrincipals/$monitor_principal/appRoleAssignments" \
+  --query "value[?resourceId=='$alert_principal' && appRoleId=='$alert_role'] | [0].id" --output tsv)
+if [[ -z "$assigned" ]]; then
+  assignment=$(jq -n --arg principal "$monitor_principal" --arg resource "$alert_principal" --arg role "$alert_role" \
+    '{principalId: $principal, resourceId: $resource, appRoleId: $role}')
+  retry az rest --method post --url "$graph/servicePrincipals/$monitor_principal/appRoleAssignments" \
+    --body "$assignment" --output none
+fi
+
+# Azure lets only an owner of the registration point an action group at it.
+retry az ad app owner add --id "$alert_client" --owner-object-id "$principal"
+
+echo "5/6 Setting the budget alert at \$$budget a month"
 budget_url="https://management.azure.com/subscriptions/$subscription/providers/Microsoft.Consumption/budgets/$PROJECT?api-version=2023-11-01"
 budget_body=$(jq -n --argjson amount "$budget" --arg email "$email" --arg start "$(date -u +%Y-%m-01T00:00:00Z)" '{
   properties: {
@@ -142,7 +191,7 @@ if ! az rest --method get --url "$budget_url" --output none 2>/dev/null; then
   az rest --method put --url "$budget_url" --body "$budget_body" --output none || budget_ok=false
 fi
 
-echo "5/5 Connecting the GitHub repository"
+echo "6/6 Connecting the GitHub repository"
 reviewer=$(gh api user --jq .id)
 jq -n '{deployment_branch_policy: {protected_branches: false, custom_branch_policies: true}}' |
   gh api --method PUT "repos/$repo/environments/azure" --input - >/dev/null
@@ -155,6 +204,8 @@ jq -n --argjson id "$reviewer" '{reviewers: [{type: "User", id: $id}]}' |
 gh secret set AZURE_CLIENT_ID --repo "$repo" --body "$client"
 gh secret set AZURE_TENANT_ID --repo "$repo" --body "$tenant"
 gh secret set AZURE_SUBSCRIPTION_ID --repo "$repo" --body "$subscription"
+gh variable set ALERT_APP_CLIENT_ID --repo "$repo" --body "$alert_client"
+gh variable set ALERT_APP_OBJECT_ID --repo "$repo" --body "$alert_object"
 gh variable set AZURE_READY --repo "$repo" --body true
 
 echo

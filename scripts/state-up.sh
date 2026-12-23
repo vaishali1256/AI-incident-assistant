@@ -9,7 +9,7 @@ source "$(dirname "$0")/common.sh"
 size="${1:?size is required}"
 hours="${2:?hours is required}"
 [[ "$size" == "practice" || "$size" == "demo" ]] || fail "size must be practice or demo."
-[[ "$hours" =~ ^([1-9]|1[0-2])$ ]] || fail "hours must be from 1 to 12."
+[[ "$hours" =~ ^[1-5]$ ]] || fail "hours must be from 1 to 5. Run Session up again to extend a session."
 
 tags=("project=$PROJECT" "size=$size")
 if state_exists; then

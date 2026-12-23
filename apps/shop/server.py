@@ -1,0 +1,72 @@
+"""A small shop that can be broken on purpose. Uses only the standard library.
+
+The file named by FAULT_FILE decides how it behaves. When the file holds
+"errors", every order fails. Without the file, the shop works.
+"""
+import json
+import os
+import pathlib
+import signal
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+FAULT_FILE = pathlib.Path(os.environ.get("FAULT_FILE", "/etc/shop-fault/mode"))
+
+
+def log(event, **fields):
+    print(json.dumps({"event": event, **fields}), flush=True)
+
+
+def fault_mode():
+    try:
+        return FAULT_FILE.read_text(encoding="utf-8").strip()
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        # Stays healthy while orders fail. Restarting the pod would not help,
+        # so this kind of fault needs an alert on what the customer sees.
+        if self.path == "/healthz":
+            self.reply(200, {"status": "ok"})
+        else:
+            self.reply(404, {"error": "not found"})
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path != "/orders":
+            self.reply(404, {"error": "not found"})
+            return
+        order = str(uuid.uuid4())
+        if fault_mode() == "errors":
+            log("order_failed", level="error", order=order,
+                reason="payment service refused the connection", payment_url="https://payments.invalid")
+            self.reply(503, {"error": "payment is unavailable"})
+            return
+        log("order_placed", level="info", order=order)
+        self.reply(201, {"order": order})
+
+    def reply(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, format, *args):
+        """Health checks would fill the log, so only orders are logged."""
+
+
+def main():
+    server = ThreadingHTTPServer(("", int(os.environ.get("PORT", "8080"))), Handler)
+    # shutdown() must run in another thread than serve_forever().
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown).start())
+    log("shop_started", level="info")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

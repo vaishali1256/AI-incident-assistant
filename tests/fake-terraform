@@ -13,6 +13,12 @@ elif "show" in sys.argv:
     pool = {"vm_size": "Standard_D2s_v5", "node_count": 3, "zones": ["1", "2", "3"]}
     after = {"location": "eastus2", "default_node_pool": [pool]}
     change = {"type": "azurerm_kubernetes_cluster", "change": {"actions": ["create"], "after": after}}
-    print(json.dumps({"resource_changes": [change]}))
+    intake = {"type": "azurerm_function_app_flex_consumption",
+              "change": {"actions": ["create"], "after": {"location": "eastus2"}}}
+    print(json.dumps({"resource_changes": [change, intake]}))
+elif "registry" in sys.argv:
+    print("cr1", end="")
+elif "intake" in sys.argv:
+    print(json.dumps({"name": "func-1", "resource_group": "rg-1", "host": "func-1.example"}))
 elif "output" in sys.argv:
     print(json.dumps({"eastus2": {"name": "aks-1", "id": "/subscriptions/x"}}))

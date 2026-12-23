@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fake Azure CLI. Only edits a JSON file; never contacts Azure."""
-import json, os, sys
+import json, os, sys, zipfile
 
 F = os.environ["FAKE"]
 d = json.load(open(F))
@@ -67,6 +67,23 @@ elif c.startswith("vm list-skus"):
     print(json.dumps(skus.get(opt("--location"), []) if isinstance(skus, dict) else skus))
 elif c.startswith("vm list-usage"):
     print(json.dumps(d["usage"]))
+elif c.startswith("functionapp list-flexconsumption-locations"):
+    print("East US 2\nCentral US" if d["flex"] else "West US")
+elif c.startswith("functionapp config appsettings delete"):
+    d["key_setting"] = False
+    save()
+elif c.startswith("functionapp deployment source config-zip"):
+    if d["dfail"] > 0:
+        d["dfail"] -= 1
+        save()
+        sys.exit(1)
+    d["files"] = sorted(zipfile.ZipFile(opt("--src")).namelist())
+    save()
+elif c.startswith("functionapp function list"):
+    print("func-1/receive_alert" if d.get("files") else "")
+elif c.startswith("acr import"):
+    d["imported"].append(opt("--image"))
+    save()
 elif a[0] == "rest":
     if "statuses" in opt("--query"):
         print("image pull failed")

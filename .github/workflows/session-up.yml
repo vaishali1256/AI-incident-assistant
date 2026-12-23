@@ -9,7 +9,7 @@ on:
         options: [practice, demo]
         default: practice
       hours:
-        description: Hours until it is destroyed automatically (1 to 12)
+        description: Hours until it is destroyed automatically (1 to 5). Run again to extend
         type: string
         default: "4"
 
@@ -28,6 +28,9 @@ env:
   ARM_USE_OIDC: "true"
   SIZE: ${{ inputs.size }}
   PLAN: ${{ github.run_id }}.tfplan
+  TF_VAR_alert_app_client_id: ${{ vars.ALERT_APP_CLIENT_ID }}
+  TF_VAR_alert_app_object_id: ${{ vars.ALERT_APP_OBJECT_ID }}
+  GHCR_USER: ${{ github.actor }}
 
 jobs:
   plan:
@@ -39,10 +42,24 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      packages: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check that the setup script has been run for this version
+        run: |
+          if [[ -z "$TF_VAR_alert_app_client_id" || -z "$TF_VAR_alert_app_object_id" ]]; then
+            echo "::error::Run scripts/bootstrap.sh again in Cloud Shell. See 'After an update' in docs/setup.md. Nothing was built."
+            exit 1
+          fi
+      - name: Wait for the app images
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          scripts/wait-for-images.sh
+          echo "TF_VAR_app_versions=$(scripts/app-versions.sh)" >> "$GITHUB_ENV"
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.17.3
@@ -56,6 +73,11 @@ jobs:
         env:
           HOURS: ${{ inputs.hours }}
         run: scripts/state-up.sh "$SIZE" "$HOURS"
+      - name: Start the timer that destroys this session
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOURS: ${{ inputs.hours }}
+        run: gh workflow run expiry-check.yml --repo "$GITHUB_REPOSITORY" --ref main -f "hours=$HOURS"
       - name: Pick a machine size this subscription allows
         run: |
           node_size=$(scripts/pick-size.sh "$SIZE")
@@ -90,6 +112,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,6 +131,10 @@ jobs:
       - name: Apply
         run: terraform -chdir=infra apply -input=false session.tfplan
       - name: Copy the app images into this session's registry
+        env:
+          GHCR_TOKEN: ${{ github.token }}
         run: scripts/import-images.sh
+      - name: Install the alert receiver
+        run: scripts/deploy-intake.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Wait until the apps are healthy
         run: scripts/smoke-test.sh | tee -a "$GITHUB_STEP_SUMMARY"

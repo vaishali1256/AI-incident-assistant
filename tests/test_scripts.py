@@ -7,7 +7,7 @@ SCRIPTS = HERE.parent / "scripts"
 TMP = pathlib.Path(tempfile.mkdtemp())
 BIN = TMP / "bin"
 BIN.mkdir()
-for tool in ("az", "terraform"):
+for tool in ("az", "terraform", "docker", "curl"):
     shutil.copy(HERE / f"fake-{tool}", BIN / tool)
     (BIN / tool).chmod(0o755)
 
@@ -36,7 +36,8 @@ def session(**tags):
 
 def world(**changes):
     d = {"groups": {}, "acct": "", "cfail": 0, "lease": "available", "vaults": [], "granted": 1,
-         "skus": sku(), "usage": usage(10, 10), "states": ["Compliant"]}
+         "skus": sku(), "usage": usage(10, 10), "states": ["Compliant"], "flex": True, "dfail": 0,
+         "imported": [], "image_wait": 0, "docker": [], "anonymous": "401"}
     d.update(changes)
     path = pathlib.Path(tempfile.mkstemp(dir=TMP, suffix=".json")[1])
     path.write_text(json.dumps(d))
@@ -44,7 +45,8 @@ def world(**changes):
 
 
 def run(path, script, *args, **env):
-    full = {**os.environ, "FAKE": str(path), "RETRY_SECONDS": "0", "PATH": f"{BIN}:{os.environ['PATH']}", **env}
+    full = {**os.environ, "FAKE": str(path), "RETRY_SECONDS": "0", "GITHUB_REPOSITORY": "Owner/Repo",
+            "GHCR_USER": "u", "GHCR_TOKEN": "t", "PATH": f"{BIN}:{os.environ['PATH']}", **env}
     r = subprocess.run([str(SCRIPTS / script), *args], env=full, capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr, json.loads(path.read_text())
 
@@ -60,7 +62,7 @@ rc, o, d = run(w, "check-expiry.sh"); check("no session is not expired", rc == 0
 rc, o, d = run(w, "state-up.sh", "practice", "4"); check("up retries storage", rc == 0 and STATE in d["groups"] and d["acct"], o)
 rc, o, d = run(w, "check-expiry.sh"); check("new session is not expired", "expired=false" in o, o)
 rc, o, d = run(w, "state-up.sh", "demo", "4"); check("other size refused", rc == 1 and "already running" in o, o)
-for hours in ("0", "08", "13", "x"):
+for hours in ("0", "05", "6", "x"):
     rc, o, d = run(w, "state-up.sh", "practice", hours); check(f"hours {hours} refused", rc == 1, o)
 
 w = world(acct="st", lease="leased", groups={STATE: session(), "rg-aia-practice": {**OURS, "managed": "tf"}})
@@ -83,6 +85,7 @@ for name, changes, expect in (
     ("stops on a low total limit", {"usage": usage(4, 10)}, "only 4 are left"),
     ("stops on a blocked zone", {"skus": sku(zone)}, "zone 2"),
     ("stops on a blocked region", {"skus": sku({"type": "Location"})}, "not available to this subscription"),
+    ("stops when Functions is not offered", {"flex": False}, "not offered in eastus2"),
     ("stops on an unknown size", {"skus": []}, "does not exist"),
 ):
     rc, o, d = run(world(**changes), "preflight.sh")
@@ -106,5 +109,16 @@ rc, o, d = run(w, "pick-size.sh", "practice"); check("pick names a region that w
 
 rc, o, d = run(world(states=["Pending", "Non-Compliant", "Compliant"]), "smoke-test.sh"); check("smoke test waits for healthy apps", rc == 0 and "healthy" in o, o)
 rc, o, d = run(world(states=["Non-Compliant"]), "smoke-test.sh", ATTEMPTS="2"); check("smoke test fails when apps stay broken", rc == 1 and "image pull failed" in o, o)
+
+rc, o, d = run(world(), "app-versions.sh"); check("versions name every app", rc == 0 and set(json.loads(o)) == {"shop", "worker"}, o)
+rc, o, d = run(world(image_wait=2), "wait-for-images.sh"); check("waits for images", rc == 0 and "ghcr.io/owner/repo/shop:" in o, o)
+rc, o, d = run(world(image_wait=9), "wait-for-images.sh", ATTEMPTS="2"); check("stops when an image never appears", rc == 1 and "Build images" in o, o)
+rc, o, d = run(world(), "build-images.sh"); check("existing images are not rebuilt", rc == 0 and d["docker"] == [], o)
+rc, o, d = run(world(image_wait=2), "build-images.sh"); check("missing images are built and pushed", d["docker"] == ["build", "push"] * 2, o)
+rc, o, d = run(world(), "import-images.sh"); check("every app is imported", rc == 0 and len(d["imported"]) == 3, o)
+
+rc, o, d = run(world(dfail=1), "deploy-intake.sh")
+check("receiver is installed after a retry", rc == 0 and d["files"] == ["alerts.py", "function_app.py", "host.json", "requirements.txt"] and d["key_setting"] is False, o)
+rc, o, d = run(world(anonymous="202"), "deploy-intake.sh", ATTEMPTS="2"); check("an open receiver fails the session", rc == 1 and "must answer 401" in o, o)
 
 sys.exit(bool(failures))

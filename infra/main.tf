@@ -89,4 +89,11 @@ module "aks" {
   registry_login_server      = azurerm_container_registry.main.login_server
   gitops_repository          = var.gitops_repository
   tags                       = local.tags
+
+  # Each folder in gitops/apps, and the values Flux fills into its files.
+  apps = {
+    hello     = {}
+    shop      = { version = var.app_versions.shop }
+    assistant = merge(module.alert_pipeline.worker_settings, { version = var.app_versions.worker })
+  }
 }

@@ -1,0 +1,70 @@
+# One pipeline, in the primary region, serves the alerts of every region.
+module "alert_pipeline" {
+  source = "./modules/alert-pipeline"
+
+  name                       = local.names[var.regions[0]]
+  suffix                     = local.suffix
+  location                   = var.regions[0]
+  resource_group_name        = azurerm_resource_group.main[var.regions[0]].name
+  tenant_id                  = data.azurerm_client_config.current.tenant_id
+  allowed_subnet_ids         = { for region, network in module.network : region => network.nodes_subnet_id }
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.main[var.regions[0]].id
+  alert_app_client_id        = var.alert_app_client_id
+  alert_app_object_id        = var.alert_app_object_id
+  tags                       = local.tags
+}
+
+# Lets the worker's Kubernetes account, in this cluster only, use its identity.
+resource "azurerm_federated_identity_credential" "worker" {
+  for_each = module.aks
+
+  name                      = "worker-${each.key}"
+  user_assigned_identity_id = module.alert_pipeline.worker_identity.id
+  audience                  = ["api://AzureADTokenExchange"]
+  issuer                    = each.value.oidc_issuer_url
+  subject                   = "system:serviceaccount:assistant:worker"
+}
+
+resource "azurerm_monitor_scheduled_query_rules_alert_v2" "orders_failing" {
+  for_each = azurerm_resource_group.main
+
+  name                = "orders-failing-${local.names[each.key]}"
+  display_name        = "Shop orders are failing in ${each.key}"
+  description         = "More than five orders failed within five minutes."
+  location            = each.value.location
+  resource_group_name = each.value.name
+  scopes              = [azurerm_log_analytics_workspace.main[each.key].id]
+  severity            = 1
+  tags                = local.tags
+
+  evaluation_frequency = "PT1M"
+  window_duration      = "PT5M"
+
+  # One alert for one problem: it fires once, then again only after resolving.
+  auto_mitigation_enabled = true
+
+  # The log table is empty when the rule is created.
+  skip_query_validation = true
+
+  criteria {
+    query                   = <<-KQL
+      ContainerLogV2
+      | where PodNamespace == "shop"
+      | where tostring(LogMessage) has "order_failed"
+    KQL
+    time_aggregation_method = "Count"
+    operator                = "GreaterThan"
+    threshold               = 5
+  }
+
+  action {
+    action_groups = [module.alert_pipeline.action_group_id]
+
+    # Travels with the alert, so the assistant knows where to look.
+    custom_properties = {
+      region    = each.key
+      cluster   = module.aks[each.key].name
+      namespace = "shop"
+    }
+  }
+}

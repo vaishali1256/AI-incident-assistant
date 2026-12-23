@@ -30,6 +30,10 @@ run "demo_uses_two_regions" {
     condition     = length(module.aks) == 2 && length(azurerm_log_analytics_workspace.main) == 2
     error_message = "A demo session must have a cluster and a workspace in each region."
   }
+  assert {
+    condition     = length(azurerm_monitor_scheduled_query_rules_alert_v2.orders_failing) == 2 && length(azurerm_federated_identity_credential.worker) == 2
+    error_message = "Each region needs its own alert rule and worker sign-in."
+  }
 }
 
 run "groups_carry_the_cleanup_tag" {
@@ -51,4 +55,16 @@ run "unknown_size_is_refused" {
     regions = ["eastus2"]
   }
   expect_failures = [var.size]
+}
+
+run "one_problem_sends_one_alert" {
+  command = plan
+  variables {
+    size    = "practice"
+    regions = ["eastus2"]
+  }
+  assert {
+    condition     = azurerm_monitor_scheduled_query_rules_alert_v2.orders_failing["eastus2"].auto_mitigation_enabled
+    error_message = "Without auto-mitigation the rule fires again every minute."
+  }
 }

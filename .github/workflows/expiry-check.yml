@@ -1,17 +1,39 @@
 name: Expiry check
 
+# Session up starts a timed run of this workflow, which waits until the session
+# expires. The hourly schedule is only a second chance, because GitHub can delay
+# or skip scheduled runs.
 on:
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
+    inputs:
+      hours:
+        description: Hours to wait before checking (0 to 5)
+        type: string
+        default: "0"
 
 permissions:
   contents: read
 
 jobs:
+  wait:
+    if: github.event_name == 'workflow_dispatch' && inputs.hours != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    permissions: {}
+    steps:
+      - name: Wait until the session should have expired
+        env:
+          HOURS: ${{ inputs.hours }}
+        run: |
+          [[ "$HOURS" =~ ^[1-5]$ ]]
+          sleep $((HOURS * 3600 + 60))
+
   check:
-    # AZURE_READY is set by scripts/bootstrap.sh.
-    if: vars.AZURE_READY == 'true'
+    needs: wait
+    # AZURE_READY is set by scripts/bootstrap.sh. A failed wait still checks.
+    if: ${{ !cancelled() && vars.AZURE_READY == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: azure
@@ -34,7 +56,7 @@ jobs:
 
   destroy:
     needs: check
-    if: needs.check.outputs.expired == 'true'
+    if: ${{ !cancelled() && needs.check.outputs.expired == 'true' }}
     permissions:
       contents: read
       id-token: write

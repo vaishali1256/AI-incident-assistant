@@ -10,7 +10,7 @@ repo="${1:?Give the GitHub repository}"
 state_exists && fail "A session is still running. Run session down first."
 
 subscription=$(az account show --query id --output tsv)
-read -r -p "Remove the sign-in identity and budget from $subscription? Type yes: " answer
+read -r -p "Remove the sign-in identities and budget from $subscription? Type yes: " answer
 [[ "$answer" == "yes" ]] || fail "Stopped. Nothing was changed."
 
 gh variable delete AZURE_READY --repo "$repo"
@@ -23,6 +23,13 @@ if [[ -n "$client" ]]; then
     done
   fi
   az ad app delete --id "$client"
+fi
+# Removing the registration also removes Azure Monitor's access to it.
+alert_client=$(az ad app list --display-name "$ALERT_APP" --query "[0].appId" --output tsv)
+if [[ -n "$alert_client" ]]; then
+  az ad app delete --id "$alert_client"
+  gh variable delete ALERT_APP_CLIENT_ID --repo "$repo"
+  gh variable delete ALERT_APP_OBJECT_ID --repo "$repo"
 fi
 me=$(az ad signed-in-user show --query id --output tsv)
 az role assignment delete --assignee "$me" --role "$CLUSTER_ROLE" --scope "/subscriptions/$subscription"
