@@ -83,12 +83,21 @@ class Assistant:
         self.runbooks = SearchClient(os.environ["SEARCH_ENDPOINT"], "runbooks", credential)
 
     def search(self, text):
-        """Finds passages by meaning and by exact words, and merges both."""
+        """Finds runbooks by meaning and by exact words, and returns them whole.
+
+        A single passage can match on its signs alone. The model also needs
+        the fix from the same runbook to propose the right action.
+        """
         vector = self.ai.embeddings.create(model="embeddings", input=text).data[0].embedding
         found = self.runbooks.search(
-            search_text=text[:1000], top=8, select=["id", "cause", "title", "content"],
-            vector_queries=[VectorizedQuery(vector=vector, k_nearest_neighbors=8, fields="vector")])
-        return [{key: item[key] for key in ("id", "cause", "title", "content")} for item in found]
+            search_text=text[:1000], top=10, select=["cause"],
+            vector_queries=[VectorizedQuery(vector=vector, k_nearest_neighbors=10, fields="vector")])
+        causes = list(dict.fromkeys(item["cause"] for item in found))[:4]
+        wanted = " or ".join(f"cause eq '{cause}'" for cause in causes)
+        passages = self.runbooks.search(
+            search_text="*", filter=wanted, top=20, select=["id", "cause", "title", "content"])
+        return sorted(({key: item[key] for key in ("id", "cause", "title", "content")} for item in passages),
+                      key=lambda item: (causes.index(item["cause"]), item["id"]))
 
     def ask(self, instructions, prompt, schema):
         try:

@@ -54,6 +54,7 @@ It keeps what already exists and adds what is missing.
 
 | Problem | What to do |
 |---|---|
+| Session down was cancelled | The session is already marked as expired, so the next check destroys it anyway. To keep it, run **Session up** again at once |
 | Session down fails | Run it again. It is safe to repeat, and the hourly check also retries it |
 | "Still there" names a group you do not recognise | Look at it in the portal. The scripts never delete a group without this project's tag |
 | Sign-in fails with "no matching federated identity" | Run `bootstrap.sh` again. This can happen after the repository is renamed |
