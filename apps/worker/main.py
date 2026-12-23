@@ -3,6 +3,7 @@
     python main.py                run the worker
     python main.py list           show the incidents
     python main.py show ID        show the diagnosis of an incident
+    python main.py explain ID     diagnose it again step by step, without saving
     python main.py replay ID      process a stored alert a second time
     python main.py diagnose ID    diagnose an incident again
 """
@@ -68,14 +69,14 @@ class Diagnoser:
         self.evidence = azure_ai.Evidence(credential)
         self.assistant = azure_ai.Assistant(credential)
 
-    def __call__(self, incident):
+    def __call__(self, incident, trace=lambda name, value: None):
         context = incident["context"]
         if not context.get("workspace") or not context.get("namespace") or not incident.get("firedAt"):
             return diagnosis.unknown("The alert does not say where to look for logs.")
         lines, deployments = self.evidence.collect(
             context["workspace"], context["namespace"], incident["firedAt"])
         return diagnosis.diagnose(
-            incident["title"], lines, deployments, self.assistant.search, self.assistant.ask)
+            incident["title"], lines, deployments, self.assistant.search, self.assistant.ask, trace)
 
 
 def diagnose_once(incident_id, store, diagnoser):
@@ -90,7 +91,7 @@ def diagnose_once(incident_id, store, diagnoser):
     result = diagnoser(incident)
     store.set_diagnosis(incident_id, result)
     log("incident_diagnosed", level="info", incident=incident_id, cause=result["cause"],
-        confidence=result["confidence"])
+        confidence=result["confidence"], refused=result.get("refused", []))
 
 
 def process(receiver, message, store, diagnoser):
@@ -130,6 +131,12 @@ def work(credential):
     log("worker_stopped", level="info")
 
 
+def print_step(name, value):
+    print(f"--- {name}")
+    for item in value if isinstance(value, list) else [value]:
+        print(item if isinstance(item, str) else json.dumps(item, ensure_ascii=False))
+
+
 def describe(incident):
     """The incident as text, for a person."""
     found = incident.get("diagnosis")
@@ -140,6 +147,7 @@ def describe(incident):
     lines += [f"Evidence:    {item['id']} {item.get('time') or ''} {item['text']}" for item in found["evidence"]]
     if found["passage"]:
         lines.append(f"Runbook:     {found['passage']['title']} [{found['passage']['id']}]")
+    lines += [f"Refused:     {reason}" for reason in found.get("refused", [])]
     action = found["action"]
     detail = f" {action['deployment']}" + (f" to {action['replicas']}" if action["replicas"] else "")
     lines.append(f"Proposed:    {action['type']}{detail if action['type'] != 'none' else ''}")
@@ -161,12 +169,15 @@ def main(arguments):
                   f"  ->  {item.get('cause') or 'not diagnosed yet'}")
         print(f"{len(found)} incident(s)")
         return 0
-    if len(arguments) == 2 and arguments[0] in ("show", "replay", "diagnose"):
+    if len(arguments) == 2 and arguments[0] in ("show", "replay", "diagnose", "explain"):
         try:
             stored = store.get(arguments[1])
         except incidents.NotFound:
             print(f"No incident has the ID {arguments[1]}.", file=sys.stderr)
             return 1
+        if arguments[0] == "explain":
+            Diagnoser(credential)(stored, trace=print_step)
+            return 0
         if arguments[0] == "diagnose":
             stored["diagnosis"] = Diagnoser(credential)(stored)
             store.set_diagnosis(stored["id"], stored["diagnosis"])

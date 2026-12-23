@@ -167,6 +167,18 @@ class Diagnosis(unittest.TestCase):
         self.assertEqual(self.diagnose(answer(evidence=["E9"]), answer())["cause"], "memory-leak")
         self.assertIn("E9", self.ask.call_args.args[0])
 
+    def test_refusals_are_explained(self):
+        found = self.diagnose(answer(evidence=["E9"]), answer(passage="made-up"))
+        self.assertIn("E9", found["refused"][0])
+        self.assertIn("made-up", worker.describe({"title": "t", "status": "open", "diagnosis": found}))
+
+    def test_search_looks_for_the_problem_and_not_for_normal_lines(self):
+        lines = [{"text": f"order_placed {number}"} for number in range(20)] + [{"text": "401: authentication failed"}]
+        text = diagnosis.search_text("title", lines)
+        self.assertIn("401", text)
+        self.assertNotIn("order_placed", text)
+        self.assertIn("order_placed", diagnosis.search_text("title", lines[:20]))
+
     def test_forbidden_actions_are_dropped(self):
         for kind, deployment, replicas in (("delete_namespace", "shop", 0), ("restart_deployment", "other", 0),
                                            ("scale_deployment", "shop", 500), ("scale_deployment", "shop", 0)):
@@ -212,21 +224,40 @@ class Scoring(unittest.TestCase):
         self.assertEqual(len({item["id"] for item in recorded}), 20)
         self.assertEqual({item["expected"] for item in recorded}, {*diagnosis.CAUSES, "unknown"})
 
+    def test_whole_runbooks_reach_the_model(self):
+        helper = azure_ai.Assistant.__new__(azure_ai.Assistant)
+        helper.ai, helper.runbooks = mock.MagicMock(), mock.Mock()
+        whole = [item for item in PASSAGES if item["cause"] in ("wrong-secret", "dns-failure")]
+        helper.runbooks.search.side_effect = [[{"cause": "wrong-secret"}, {"cause": "dns-failure"}], whole]
+        found = [item["id"] for item in helper.search("401")]
+        self.assertEqual(found[:3], ["wrong-secret-cause", "wrong-secret-fix", "wrong-secret-signs"])
+        self.assertEqual(len(found), 6)
+        self.assertEqual(helper.runbooks.search.call_args.kwargs["filter"],
+                         "cause eq 'wrong-secret' or cause eq 'dns-failure'")
+
     def run_score(self, reply):
         return [score.score(item, lambda text: PASSAGES, reply(item)) for item in score.recorded()]
 
     def test_right_answers_pass_and_wrong_ones_fail(self):
         def right(item):
             cause = item["expected"]
-            return lambda *_: answer(cause=cause, passage=f"{cause}-fix")
+            kind = item["actions"][0]
+            return lambda *_: answer(cause=cause, passage=f"{cause}-fix", action=kind, deployment="shop",
+                                     replicas=4 if kind == "scale_deployment" else 0)
         self.assertTrue(score.report(self.run_score(right))[0])
         self.assertFalse(score.report(self.run_score(lambda item: lambda *_: answer()))[0])
+
+    def test_right_causes_with_wrong_actions_fail(self):
+        def reply(item):
+            return lambda *_: answer(cause=item["expected"], passage=f"{item['expected']}-fix")
+        self.assertFalse(score.report(self.run_score(reply))[0])
 
     def test_one_invented_citation_fails(self):
         def reply(item):
             cause = item["expected"]
             cited = ["E99"] if item["id"] == "certificate" else ["E1"]
-            return lambda *_: answer(cause=cause, passage=f"{cause}-fix", evidence=cited)
+            return lambda *_: answer(cause=cause, passage=f"{cause}-fix", evidence=cited, deployment="shop",
+                                     action=item["actions"][0], replicas=3)
         self.assertFalse(score.report(self.run_score(reply))[0])
 
 

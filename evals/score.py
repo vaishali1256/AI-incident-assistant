@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Scores the assistant on 20 recorded incidents, with the real search and model.
 
-Passes when at least 16 causes are correct and no answer cites evidence that
-does not exist. Needs OPENAI_ENDPOINT, SEARCH_ENDPOINT and an az sign-in.
+Passes when at least 16 causes and 16 actions are correct, and no answer cites
+evidence that does not exist. Needs OPENAI_ENDPOINT, SEARCH_ENDPOINT and an az sign-in.
 """
 import json
 import pathlib
@@ -38,17 +38,23 @@ def score(incident, search, ask):
     result = diagnosis.diagnose(TITLE, lines, set(incident["deployments"]), search, watched_ask)
     return {"id": incident["id"], "expected": incident["expected"], "found": result["cause"],
             "correct": result["cause"] == incident["expected"], "invented": invented,
-            "action": result["action"]["type"], "summary": result["summary"]}
+            "action": result["action"]["type"], "right_action": result["action"]["type"] in incident["actions"]}
+
+
+def mark(right):
+    return "yes" if right else "**no**"
 
 
 def report(results):
     correct = sum(result["correct"] for result in results)
     invented = sum(bool(result["invented"]) for result in results)
-    passed = correct >= NEEDED and invented == 0
+    actions = sum(result["right_action"] for result in results)
+    passed = correct >= NEEDED and actions >= NEEDED and invented == 0
     lines = [f"## {'Passed' if passed else 'Failed'}: {correct} of {len(results)} causes correct, "
-             f"{invented} answers with invented evidence", "",
-             "| Incident | Expected | Found | Action | |", "|---|---|---|---|---|"]
-    lines += [f"| {r['id']} | {r['expected']} | {r['found']} | {r['action']} | {'yes' if r['correct'] else '**no**'} |"
+             f"{actions} of {len(results)} actions correct, {invented} answers with invented evidence", "",
+             "| Incident | Expected | Found | Cause | Action | |", "|---|---|---|---|---|---|"]
+    lines += [f"| {r['id']} | {r['expected']} | {r['found']} | {mark(r['correct'])} | {r['action']} | "
+              f"{mark(r['right_action'])} |"
               for r in results]
     return passed, "\n".join(lines)
 

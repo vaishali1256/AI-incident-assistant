@@ -34,7 +34,7 @@ These checks prove that the evidence exists. They cannot prove that the conclusi
 
 Run a practice session and connect with the commands in the README.
 
-**1. Score the assistant.** In GitHub, open **Actions**, choose **Score the AI** and run it. It takes a few minutes. The summary shows each of the 20 recorded incidents. This is the "done when" test of phase 4: at least 16 causes correct, and no invented evidence.
+**1. Score the assistant.** In GitHub, open **Actions**, choose **Score the AI** and run it. It takes a few minutes. The summary shows each of the 20 recorded incidents. This is the "done when" test of phase 4: at least 16 causes and 16 proposed actions correct, and no invented evidence.
 
 **2. Diagnose a live failure.**
 
@@ -49,7 +49,7 @@ kubectl exec deploy/worker --namespace assistant -- python main.py list
 kubectl exec deploy/worker --namespace assistant -- python main.py show ID
 ```
 
-It should name `wrong-secret`. Repair the shop with `kubectl delete configmap shop-fault --namespace shop`, and wait until the incident is `resolved` before trying the next fault. The other faults are `errors` and `database`.
+It should name `wrong-secret`. If a diagnosis looks odd, `python main.py explain ID` runs it again and prints every step: the evidence, the runbooks found, the answer and any reason it was refused. Repair the shop with `kubectl delete configmap shop-fault --namespace shop`, and wait until the incident is `resolved` before trying the next fault. The other faults are `errors` and `database`.
 
 **3. Change a runbook.** Edit a file in `runbooks/`, merge it, and run **Score the AI** again. Did the score change?
 
