@@ -60,6 +60,11 @@ resource "azurerm_kubernetes_cluster" "main" {
   oidc_issuer_enabled       = true
   workload_identity_enabled = true
 
+  # KEDA scales the workers by the length of the alert queue.
+  workload_autoscaler_profile {
+    keda_enabled = true
+  }
+
   # Sessions last hours, so nothing should upgrade in the middle of one.
   # A permanent cluster would turn both channels on.
   node_os_upgrade_channel = "None"
@@ -79,6 +84,9 @@ resource "azurerm_kubernetes_cluster" "main" {
     name                        = "system"
     vm_size                     = var.node_size
     node_count                  = var.node_count
+    auto_scaling_enabled        = true
+    min_count                   = var.node_count
+    max_count                   = var.node_count + 1 # One more, if the pods no longer fit.
     zones                       = ["1", "2", "3"]
     vnet_subnet_id              = var.nodes_subnet_id
     os_disk_size_gb             = 64
@@ -112,6 +120,10 @@ resource "azurerm_kubernetes_cluster" "main" {
   oms_agent {
     log_analytics_workspace_id      = var.log_analytics_workspace_id
     msi_auth_for_monitoring_enabled = true
+  }
+
+  lifecycle {
+    ignore_changes = [default_node_pool[0].node_count] # The autoscaler may have changed it.
   }
 
   depends_on = [

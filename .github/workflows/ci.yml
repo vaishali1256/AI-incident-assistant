@@ -64,7 +64,9 @@ jobs:
           tar -xzf "$file" -C "$RUNNER_TEMP" kubeconform
           set -o pipefail
           for app in gitops/apps/*/; do
-            kubectl kustomize "$app" | "$RUNNER_TEMP/kubeconform" -strict -summary -kubernetes-version 1.36.0
+            kubectl kustomize "$app" | "$RUNNER_TEMP/kubeconform" -strict -summary -kubernetes-version 1.36.0 \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/949aa8790a8382b195262b7b0655f7c91989fb62/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
           done
       - name: Check the workflows
         env:

@@ -25,9 +25,20 @@ output "app_settings" {
   value = merge(
     { for app, identity in azurerm_user_assigned_identity.app : "${app}_client_id" => identity.client_id },
     {
+      servicebus_name      = azurerm_servicebus_namespace.main.name
       servicebus_namespace = local.servicebus_host
       servicebus_queue     = azurerm_servicebus_queue.alerts.name
       cosmos_endpoint      = azurerm_cosmosdb_account.main.endpoint
     }
   )
+}
+
+output "queue" {
+  description = "The alert queue, for monitoring and the load test."
+  value = {
+    namespace_id = azurerm_servicebus_namespace.main.id
+    host         = local.servicebus_host
+    id           = azurerm_servicebus_queue.alerts.id
+    name         = azurerm_servicebus_queue.alerts.name
+  }
 }

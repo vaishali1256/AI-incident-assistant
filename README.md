@@ -2,7 +2,7 @@
 
 An Azure alert fires. The assistant gathers the logs, finds the matching runbook, explains the likely cause and proposes a fix. A person approves it before anything changes.
 
-**Status:** phase 5 of 9. When the demo shop starts failing, Azure Monitor notices, one incident is recorded, and the assistant explains the likely cause and proposes a fix. A person approves it on a web page, and a separate app carries it out.
+**Status:** phase 6 of 9. When the demo shop starts failing, Azure Monitor notices, one incident is recorded, and the assistant explains the likely cause and proposes a fix. A person approves it on a web page, and a separate app carries it out. Workers scale with the number of waiting alerts, and a load test sends 200 at once.
 
 ```mermaid
 flowchart LR
@@ -31,6 +31,7 @@ Nothing stays in Azure between sessions.
 | **Session down** | Destroys the session and fails if the subscription is not empty |
 | **Expiry check** | Started by Session up. Waits until the session expires, then destroys it. Also runs hourly as a second chance |
 | **Score the AI** | Runs 20 recorded incidents through the real model during a session. Fails below 16 correct causes or actions, or if any evidence is invented |
+| **Load test** | Sends 200 alerts at once during a session and fails if one is lost |
 | **Build images** | Publishes the app images when their code changes on `main` |
 | **Checks** | Tests the Terraform, scripts and workflows on each pull request, without signing in to Azure |
 
@@ -62,7 +63,7 @@ If kubectl asks you to sign in, run `kubelogin convert-kubeconfig -l azurecli` o
 ## Layout
 
 ```
-.github/workflows/  the six workflows
+.github/workflows/  the seven workflows
 apps/               the demo shop, the alert receiver, the worker, the approval page and the runner
 scripts/            setup, session and cleanup scripts
 infra/              Terraform modules, with settings for each size in infra/envs

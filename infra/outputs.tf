@@ -33,3 +33,19 @@ output "ai" {
   description = "Addresses of the model and the runbook search."
   value       = module.ai.endpoints
 }
+
+output "load_test" {
+  description = "Where the load test sends its alerts and reads the results."
+  value = {
+    namespace  = module.alert_pipeline.queue.host
+    queue      = module.alert_pipeline.queue.name
+    queue_id   = module.alert_pipeline.queue.id
+    workspaces = [for workspace in azurerm_log_analytics_workspace.main : workspace.workspace_id]
+    context = {
+      region    = var.regions[0]
+      cluster   = module.aks[var.regions[0]].name
+      namespace = "shop"
+      workspace = azurerm_log_analytics_workspace.main[var.regions[0]].workspace_id
+    }
+  }
+}

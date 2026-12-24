@@ -30,6 +30,7 @@ import incidents
 import jwt
 import kubernetes
 import load_runbooks
+import load_test
 import main as worker
 import runner
 import score
@@ -108,6 +109,7 @@ class IncidentRules(unittest.TestCase):
 class FakeMessage:
     message_id = "m1"
     delivery_count = 0
+    enqueued_time_utc = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
 
     def __init__(self, body):
         self.body = body
@@ -122,6 +124,20 @@ class WorkerSettlesMessages(unittest.TestCase):
         with mock.patch.object(worker.stopping, "wait") as wait, mock.patch.object(worker, "log"):
             worker.process(receiver, FakeMessage(body), store, diagnoser)
         return [call[0] for call in receiver.method_calls], wait
+
+    def test_the_lock_is_renewed_while_an_alert_is_processed(self):
+        bus = mock.MagicMock()
+        receiver = bus.return_value.__enter__.return_value.get_queue_receiver
+        def stop(**_):
+            worker.stopping.set()
+            return []
+        receiver.return_value.__enter__.return_value.receive_messages.side_effect = stop
+        self.addCleanup(worker.stopping.clear)
+        with mock.patch.multiple(worker, ServiceBusClient=bus, CosmosStore=mock.Mock(), Diagnoser=mock.Mock(),
+                                 log=mock.Mock()), \
+                mock.patch.dict(os.environ, SERVICEBUS_NAMESPACE="n", SERVICEBUS_QUEUE="q"):
+            worker.work(None)
+        self.assertIsInstance(receiver.call_args.kwargs["auto_lock_renewer"], worker.AutoLockRenewer)
 
     def test_good_alert_is_completed(self):
         self.assertEqual(self.settle(alert(), MemoryStore())[0], ["complete_message"])
@@ -144,6 +160,41 @@ class WorkerSettlesMessages(unittest.TestCase):
         calls, wait = self.settle(alert(), store)
         self.assertEqual(calls, ["abandon_message"])
         wait.assert_called_once_with(5)
+
+
+class LoadTest(unittest.TestCase):
+    """Runs the alerts of the load test through the worker's own rules."""
+
+    EMPTY = {"activeMessageCount": 0, "deadLetterMessageCount": 0}
+
+    def rows(self, messages):
+        store = MemoryStore()
+        for number, (_, body) in enumerate(messages):
+            incident, outcome = incidents.handle(body, store)
+            yield {"Incident": incident, "Outcome": outcome, "Seconds": number + 1.0, "PodName": f"worker-{number % 7}"}
+
+    def setUp(self):
+        self.messages = load_test.make_alerts("abcd1234", {}, datetime.datetime.now(datetime.UTC))
+        self.processed = list(self.rows(self.messages))
+
+    def test_all_alerts_processed_is_a_pass(self):
+        self.assertEqual(len({message_id for message_id, _ in self.messages}), 220)
+        self.assertTrue(all(row["Incident"].startswith("abcd1234-") for row in self.processed))
+        found = load_test.summarize(self.processed, self.EMPTY)
+        self.assertEqual((found["incidents"], found["repeats"], found["doubles"], found["workers"]), (200, 20, 0, 7))
+        self.assertEqual((found["median"], found["p95"]), (100, 190))
+        self.assertTrue(load_test.report(found, False)[0])
+
+    def test_an_alert_finished_by_a_later_try_is_not_lost(self):
+        self.processed[0]["Outcome"] = "duplicate_ignored"
+        self.assertTrue(load_test.report(load_test.summarize(self.processed, self.EMPTY), False)[0])
+
+    def test_problems_fail_the_test(self):
+        doubled = [{**row, "Outcome": "created"} for row in self.processed]
+        for rows, queue in ((self.processed[1:200], self.EMPTY), ([], self.EMPTY), (doubled, self.EMPTY),
+                            (self.processed, {**self.EMPTY, "activeMessageCount": 1}),
+                            (self.processed, {**self.EMPTY, "deadLetterMessageCount": 1})):
+            self.assertFalse(load_test.report(load_test.summarize(rows, queue), True)[0])
 
 
 PASSAGES = load_runbooks.passages()
