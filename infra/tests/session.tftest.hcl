@@ -32,8 +32,8 @@ run "demo_uses_two_regions" {
     error_message = "A demo session must have a cluster and a workspace in each region."
   }
   assert {
-    condition     = length(azurerm_monitor_scheduled_query_rules_alert_v2.orders_failing) == 2 && length(azurerm_federated_identity_credential.worker) == 2
-    error_message = "Each region needs its own alert rule and worker sign-in."
+    condition     = length(azurerm_monitor_scheduled_query_rules_alert_v2.orders_failing) == 2 && length(azurerm_federated_identity_credential.app) == 6
+    error_message = "Each region needs its own alert rule and sign-in for each app."
   }
 }
 

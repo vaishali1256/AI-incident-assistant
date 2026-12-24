@@ -14,15 +14,16 @@ module "alert_pipeline" {
   tags                       = local.tags
 }
 
-# Lets the worker's Kubernetes account, in this cluster only, use its identity.
-resource "azurerm_federated_identity_credential" "worker" {
-  for_each = module.aks
+# Lets each app's Kubernetes account, in these clusters only, use its identity.
+resource "azurerm_federated_identity_credential" "app" {
+  for_each = { for pair in setproduct(var.regions, ["worker", "web", "runner"]) :
+  "${pair[0]}-${pair[1]}" => { region = pair[0], app = pair[1] } }
 
-  name                      = "worker-${each.key}"
-  user_assigned_identity_id = module.alert_pipeline.worker_identity.id
+  name                      = each.key
+  user_assigned_identity_id = module.alert_pipeline.app_identities[each.value.app].id
   audience                  = ["api://AzureADTokenExchange"]
-  issuer                    = each.value.oidc_issuer_url
-  subject                   = "system:serviceaccount:assistant:worker"
+  issuer                    = module.aks[each.value.region].oidc_issuer_url
+  subject                   = "system:serviceaccount:assistant:${each.value.app}"
 }
 
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "orders_failing" {

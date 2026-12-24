@@ -31,6 +31,11 @@ if [[ -n "$alert_client" ]]; then
   gh variable delete ALERT_APP_CLIENT_ID --repo "$repo"
   gh variable delete ALERT_APP_OBJECT_ID --repo "$repo"
 fi
+web_client=$(az ad app list --display-name "$WEB_APP" --query "[0].appId" --output tsv)
+if [[ -n "$web_client" ]]; then
+  az ad app delete --id "$web_client"
+  gh variable delete WEB_APP_CLIENT_ID --repo "$repo"
+fi
 me=$(az ad signed-in-user show --query id --output tsv)
 az role assignment delete --assignee "$me" --role "$CLUSTER_ROLE" --scope "/subscriptions/$subscription"
 az rest --method delete --output none \

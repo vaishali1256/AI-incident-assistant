@@ -5,5 +5,7 @@ resources:
   - namespace.yaml
   - service-account.yaml
   - worker.yaml
+  - web.yaml
+  - runner.yaml
   - network-policy.yaml
   - disruption-budget.yaml

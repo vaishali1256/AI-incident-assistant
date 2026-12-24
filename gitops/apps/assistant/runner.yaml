@@ -1,0 +1,62 @@
+# The only app that can change the shop. Its Kubernetes role is in
+# runner-access.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runner
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: runner
+  template:
+    metadata:
+      labels:
+        app: runner
+        # Gives the pod a short-lived token to exchange for Azure access.
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: runner
+      automountServiceAccountToken: true
+      # Leaves time to finish the current action.
+      terminationGracePeriodSeconds: 200
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: runner
+          image: ${registry}/runner:${runner_version}
+          env:
+            - name: COSMOS_ENDPOINT
+              value: ${cosmos_endpoint}
+          readinessProbe:
+            exec:
+              command: [test, -f, /tmp/heartbeat]
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: [sh, -c, 'test -n "$(find /tmp/heartbeat -mmin -10)"']
+            initialDelaySeconds: 120
+            periodSeconds: 60
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 96Mi
+            limits:
+              memory: 192Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

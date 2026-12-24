@@ -49,8 +49,8 @@ variable "gitops_repository" {
 
 variable "app_versions" {
   description = "Image tag of each app. Session up works these out from the code."
-  type        = object({ shop = string, worker = string })
-  default     = { shop = "unset", worker = "unset" }
+  type        = object({ shop = string, worker = string, web = string, runner = string })
+  default     = { shop = "unset", worker = "unset", web = "unset", runner = "unset" }
 }
 
 # The defaults let Session down run without these values. Session up refuses them.
@@ -62,6 +62,12 @@ variable "alert_app_client_id" {
 
 variable "alert_app_object_id" {
   description = "Object ID of the same app registration."
+  type        = string
+  default     = "00000000-0000-0000-0000-000000000000"
+}
+
+variable "web_app_client_id" {
+  description = "Client ID of the app registration that signs people in to the approval page."
   type        = string
   default     = "00000000-0000-0000-0000-000000000000"
 }

@@ -78,10 +78,43 @@ resource "azurerm_cosmosdb_sql_container" "incidents" {
   partition_key_paths = ["/id"]
 }
 
-# --- Worker access ---
+# One document for each decision, kept apart from the incidents: the worker,
+# which reads text from logs, has no permission here and cannot fake an approval.
+resource "azurerm_cosmosdb_sql_container" "approvals" {
+  name                = "approvals"
+  resource_group_name = var.resource_group_name
+  account_name        = azurerm_cosmosdb_account.main.name
+  database_name       = azurerm_cosmosdb_sql_database.main.name
+  partition_key_paths = ["/id"]
+}
 
-resource "azurerm_user_assigned_identity" "worker" {
-  name                = "id-worker-${var.name}"
+# --- Access for the apps in the cluster ---
+
+locals {
+  containers = {
+    incidents = azurerm_cosmosdb_sql_container.incidents.name
+    approvals = azurerm_cosmosdb_sql_container.approvals.name
+  }
+
+  # Cosmos DB has its own roles for data. These two are built in.
+  cosmos_roles = {
+    read  = "00000000-0000-0000-0000-000000000001"
+    write = "00000000-0000-0000-0000-000000000002"
+  }
+
+  # What each app may do with the records. Nothing else has access.
+  record_access = {
+    worker-incidents = { app = "worker", container = "incidents", role = "write" }
+    web-incidents    = { app = "web", container = "incidents", role = "read" }
+    web-approvals    = { app = "web", container = "approvals", role = "write" }
+    runner-approvals = { app = "runner", container = "approvals", role = "write" }
+  }
+}
+
+resource "azurerm_user_assigned_identity" "app" {
+  for_each = toset(["worker", "web", "runner"])
+
+  name                = "id-${each.key}-${var.name}"
   location            = var.location
   resource_group_name = var.resource_group_name
   tags                = var.tags
@@ -90,17 +123,18 @@ resource "azurerm_user_assigned_identity" "worker" {
 resource "azurerm_role_assignment" "worker_reads_queue" {
   scope                = azurerm_servicebus_queue.alerts.id
   role_definition_name = "Azure Service Bus Data Receiver"
-  principal_id         = azurerm_user_assigned_identity.worker.principal_id
+  principal_id         = azurerm_user_assigned_identity.app["worker"].principal_id
   principal_type       = "ServicePrincipal"
 }
 
-# Cosmos DB has its own roles for data. This is its built-in Data Contributor.
-resource "azurerm_cosmosdb_sql_role_assignment" "worker" {
+resource "azurerm_cosmosdb_sql_role_assignment" "app" {
+  for_each = local.record_access
+
   resource_group_name = var.resource_group_name
   account_name        = azurerm_cosmosdb_account.main.name
-  role_definition_id  = "${azurerm_cosmosdb_account.main.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002"
-  principal_id        = azurerm_user_assigned_identity.worker.principal_id
-  scope               = "${azurerm_cosmosdb_account.main.id}/dbs/${azurerm_cosmosdb_sql_database.main.name}"
+  role_definition_id  = "${azurerm_cosmosdb_account.main.id}/sqlRoleDefinitions/${local.cosmos_roles[each.value.role]}"
+  principal_id        = azurerm_user_assigned_identity.app[each.value.app].principal_id
+  scope               = "${azurerm_cosmosdb_account.main.id}/dbs/${azurerm_cosmosdb_sql_database.main.name}/colls/${local.containers[each.value.container]}"
 }
 
 # --- Intake function ---
