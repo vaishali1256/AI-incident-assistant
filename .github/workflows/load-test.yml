@@ -1,0 +1,59 @@
+name: Load test
+
+# Sends 200 alerts at once and checks that none is lost. Needs a running session.
+on:
+  workflow_dispatch:
+    inputs:
+      with_ai:
+        description: Diagnose every alert with the AI model. Slower, and costs about $1 to $2
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  load-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    environment: azure
+    concurrency:
+      group: session
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      ARM_USE_OIDC: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - name: Install the packages the worker uses
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r apps/worker/requirements.txt
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - run: scripts/tf-init.sh
+      - name: Send the alerts and wait for the result
+        env:
+          WITH_AI: ${{ inputs.with_ai }}
+        run: |
+          options=()
+          [[ "$WITH_AI" != "true" ]] || options+=(--with-ai)
+          terraform -chdir=infra output -json load_test |
+            "$RUNNER_TEMP/venv/bin/python" scripts/load_test.py "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

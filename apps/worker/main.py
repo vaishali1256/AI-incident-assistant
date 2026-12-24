@@ -7,6 +7,7 @@
     python main.py replay ID      process a stored alert a second time
     python main.py diagnose ID    diagnose an incident again
 """
+import datetime
 import json
 import os
 import pathlib
@@ -16,13 +17,16 @@ import threading
 
 from azure.cosmos import CosmosClient, exceptions
 from azure.identity import WorkloadIdentityCredential
-from azure.servicebus import ServiceBusClient
+from azure.servicebus import AutoLockRenewer, ServiceBusClient
 
 import azure_ai
 import diagnosis
 import incidents
 
 HEARTBEAT = pathlib.Path(os.environ.get("HEARTBEAT_FILE", "/tmp/heartbeat"))
+# How long one alert may take, including waits for the model's rate limit.
+# Until then the lock on the message is renewed, so no other worker takes it.
+MAX_SECONDS = 15 * 60
 stopping = threading.Event()
 
 
@@ -94,6 +98,10 @@ def diagnose_once(incident_id, store, diagnoser):
         confidence=result["confidence"], refused=result.get("refused", []))
 
 
+def seconds_since(moment):
+    return (datetime.datetime.now(datetime.UTC) - moment).total_seconds()
+
+
 def process(receiver, message, store, diagnoser):
     """Settles one message: done, impossible, or try again later."""
     try:
@@ -106,14 +114,14 @@ def process(receiver, message, store, diagnoser):
         return
     except Exception as error:  # Anything else, such as a service being down, may pass.
         # Waiting here stops a short outage from using up every delivery.
-        # The wait counts towards the queue's five minute lock.
         delay = min(5 * 2 ** (message.delivery_count or 0), 60)
         log("alert_retry", level="error", message=message.message_id, error=repr(error), delay=delay)
         stopping.wait(delay)
         receiver.abandon_message(message)
         return
     receiver.complete_message(message)
-    log("alert_processed", level="info", incident=incident_id, outcome=outcome)
+    log("alert_processed", level="info", incident=incident_id, outcome=outcome,
+        seconds=round(seconds_since(message.enqueued_time_utc), 1))
 
 
 def work(credential):
@@ -121,8 +129,9 @@ def work(credential):
     HEARTBEAT.unlink(missing_ok=True)
     store = CosmosStore(credential)
     diagnoser = Diagnoser(credential)
-    with ServiceBusClient(os.environ["SERVICEBUS_NAMESPACE"], credential) as client:
-        with client.get_queue_receiver(os.environ["SERVICEBUS_QUEUE"]) as receiver:
+    with ServiceBusClient(os.environ["SERVICEBUS_NAMESPACE"], credential) as client, \
+            AutoLockRenewer(max_lock_renewal_duration=MAX_SECONDS) as renewer:
+        with client.get_queue_receiver(os.environ["SERVICEBUS_QUEUE"], auto_lock_renewer=renewer) as receiver:
             log("worker_started", level="info")
             while not stopping.is_set():
                 HEARTBEAT.touch()

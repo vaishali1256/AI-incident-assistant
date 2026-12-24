@@ -112,7 +112,7 @@ locals {
 }
 
 resource "azurerm_user_assigned_identity" "app" {
-  for_each = toset(["worker", "web", "runner"])
+  for_each = toset(["worker", "web", "runner", "scaler"])
 
   name                = "id-${each.key}-${var.name}"
   location            = var.location
@@ -124,6 +124,23 @@ resource "azurerm_role_assignment" "worker_reads_queue" {
   scope                = azurerm_servicebus_queue.alerts.id
   role_definition_name = "Azure Service Bus Data Receiver"
   principal_id         = azurerm_user_assigned_identity.app["worker"].principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# KEDA uses this identity to read how many alerts are waiting. Azure counts that
+# as managing the queue, and only this role allows it.
+resource "azurerm_role_assignment" "scaler_reads_queue_length" {
+  scope                = azurerm_servicebus_namespace.main.id
+  role_definition_name = "Azure Service Bus Data Owner"
+  principal_id         = azurerm_user_assigned_identity.app["scaler"].principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# The load test runs in GitHub Actions and puts its alerts on the queue.
+resource "azurerm_role_assignment" "load_test_sends" {
+  scope                = azurerm_servicebus_queue.alerts.id
+  role_definition_name = "Azure Service Bus Data Sender"
+  principal_id         = var.pipeline_principal_id
   principal_type       = "ServicePrincipal"
 }
 

@@ -11,6 +11,7 @@ module "alert_pipeline" {
   log_analytics_workspace_id = azurerm_log_analytics_workspace.main[var.regions[0]].id
   alert_app_client_id        = var.alert_app_client_id
   alert_app_object_id        = var.alert_app_object_id
+  pipeline_principal_id      = data.azurerm_client_config.current.object_id
   tags                       = local.tags
 }
 
@@ -24,6 +25,17 @@ resource "azurerm_federated_identity_credential" "app" {
   audience                  = ["api://AzureADTokenExchange"]
   issuer                    = module.aks[each.value.region].oidc_issuer_url
   subject                   = "system:serviceaccount:assistant:${each.value.app}"
+}
+
+# KEDA is part of AKS and runs under this fixed account.
+resource "azurerm_federated_identity_credential" "scaler" {
+  for_each = module.aks
+
+  name                      = "${each.key}-scaler"
+  user_assigned_identity_id = module.alert_pipeline.app_identities["scaler"].id
+  audience                  = ["api://AzureADTokenExchange"]
+  issuer                    = each.value.oidc_issuer_url
+  subject                   = "system:serviceaccount:kube-system:keda-operator"
 }
 
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "orders_failing" {

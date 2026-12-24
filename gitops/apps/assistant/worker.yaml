@@ -3,7 +3,8 @@ kind: Deployment
 metadata:
   name: worker
 spec:
-  replicas: 2
+  # No number of replicas here: KEDA decides it, in scaling.yaml. Flux would
+  # otherwise set it back every two minutes.
   selector:
     matchLabels:
       app: worker
@@ -16,8 +17,8 @@ spec:
     spec:
       serviceAccountName: worker
       automountServiceAccountToken: false
-      # Leaves time to finish the current alert.
-      terminationGracePeriodSeconds: 60
+      # Leaves time to finish the current alert when workers are removed.
+      terminationGracePeriodSeconds: 300
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -53,7 +54,7 @@ spec:
             periodSeconds: 10
           livenessProbe:
             exec:
-              command: [sh, -c, 'test -n "$(find /tmp/heartbeat -mmin -10)"']
+              command: [sh, -c, 'test -n "$(find /tmp/heartbeat -mmin -20)"']
             initialDelaySeconds: 120
             periodSeconds: 60
             timeoutSeconds: 5

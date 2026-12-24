@@ -1,0 +1,42 @@
+# KEDA runs in the cluster and reads the length of the alert queue. It adds
+# workers when alerts wait, and removes them when the queue is empty again.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+spec:
+  scaleTargetRef:
+    name: worker
+  # Two, so that one can fail. Ten, because the model's quota is the limit
+  # after that: more workers would only wait for it.
+  minReplicaCount: 2
+  maxReplicaCount: 10
+  pollingInterval: 10
+  # If KEDA cannot read the queue, run more workers than usual.
+  fallback:
+    failureThreshold: 3
+    replicas: 4
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 180
+  triggers:
+    - type: azure-servicebus
+      metadata:
+        namespace: ${servicebus_name}
+        queueName: ${servicebus_queue}
+        # One worker for every five waiting alerts.
+        messageCount: "5"
+      authenticationRef:
+        name: queue-length
+---
+# KEDA has its own Azure identity for this, separate from the worker's.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: queue-length
+spec:
+  podIdentity:
+    provider: azure-workload
+    identityId: ${scaler_client_id}

@@ -47,3 +47,8 @@ variable "tags" {
   description = "Tags for every resource."
   type        = map(string)
 }
+
+variable "pipeline_principal_id" {
+  description = "Identity of GitHub Actions, which sends the alerts of the load test."
+  type        = string
+}

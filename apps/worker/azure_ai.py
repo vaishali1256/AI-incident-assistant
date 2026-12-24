@@ -82,9 +82,10 @@ class Evidence:
 class Assistant:
     """The runbook search and the model."""
 
-    def __init__(self, credential, max_retries=2):
+    def __init__(self, credential, max_retries=6):
         token = get_bearer_token_provider(credential, "https://cognitiveservices.azure.com/.default")
-        # The library waits and tries again when the model's rate limit is reached.
+        # The library waits and tries again when the model's rate limit is reached,
+        # for as long as the service asks. During a burst of alerts this is normal.
         self.ai = openai.OpenAI(base_url=os.environ["OPENAI_ENDPOINT"], api_key=token, timeout=45, max_retries=max_retries)
         self.runbooks = SearchClient(os.environ["SEARCH_ENDPOINT"], "runbooks", credential)
 
